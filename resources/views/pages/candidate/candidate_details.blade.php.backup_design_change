@@ -1,0 +1,785 @@
+@php
+    $parsed = [];
+    if (!empty($candidate?->resume_parser_json)) {
+        if (is_array($candidate->resume_parser_json)) {
+            $parsed = $candidate->resume_parser_json;
+        } elseif (is_string($candidate->resume_parser_json)) {
+            $parsed = json_decode($candidate->resume_parser_json, true) ?: [];
+        }
+    }
+
+    // Normalize: keys lowercase + ["a","a"] jaise scalar lists ko "a" string bana do
+    $normKeys = function ($arr) use (&$normKeys) {
+        $out = [];
+        foreach ($arr as $k => $v) {
+            $key = is_string($k) ? strtolower(trim($k)) : $k;
+            if (is_array($v)) {
+                $isList = array_keys($v) === range(0, count($v) - 1);
+                $allScalar = count(array_filter($v, fn($x) => !is_scalar($x))) === 0;
+                if (is_string($k) && ($isList || empty($v)) && $allScalar) {
+                    $v = implode(
+                        ', ',
+                        array_unique(array_filter(array_map(fn($x) => trim((string) $x), $v), fn($x) => $x !== '')),
+                    );
+                } else {
+                    $v = $normKeys($v);
+                }
+            }
+            $out[$key] = $v;
+        }
+        return $out;
+    };
+    $parsed = $normKeys($parsed);
+
+    $getVal = function ($keys, $default = 'N/A') use ($candidate, $parsed) {
+        if (!is_array($keys)) {
+            $keys = [$keys];
+        }
+        foreach ($keys as $k) {
+            if (!empty($candidate?->{$k}) && is_scalar($candidate->{$k})) {
+                return (string) $candidate->{$k};
+            }
+            if (!empty($parsed[$k])) {
+                if (is_array($parsed[$k])) {
+                    $scalarItems = array_filter($parsed[$k], 'is_scalar');
+                    if (!empty($scalarItems)) {
+                        return implode(', ', $scalarItems);
+                    }
+                    continue;
+                }
+                if (is_scalar($parsed[$k])) {
+                    return (string) $parsed[$k];
+                }
+            }
+        }
+        return $default;
+    };
+
+    // 1. Work Experience & Internships Extraction (normalized)
+    $toArr = function ($v) {
+        if (is_string($v)) {
+            $v = json_decode($v, true);
+        }
+        return is_array($v) ? $v : [];
+    };
+
+    $rawExp = [];
+    foreach (
+        [
+            'experience_details',
+            'experiences',
+            'experience',
+            'work_experience',
+            'work_experiences',
+            'employment_history',
+            'employment',
+            'work_history',
+            'professional_experience',
+            'jobs',
+            'internships',
+        ]
+        as $expKey
+    ) {
+        if (!empty($parsed[$expKey])) {
+            $rawExp = array_merge($rawExp, array_values($toArr($parsed[$expKey])));
+        }
+    }
+    if (empty($rawExp) && !empty($candidate?->experience_details)) {
+        $rawExp = array_values($toArr($candidate->experience_details));
+    }
+
+    $experienceItems = [];
+    $seenExp = [];
+    foreach ($rawExp as $exp) {
+        if (is_string($exp)) {
+            $exp = json_decode($exp, true);
+        }
+        if (!is_array($exp)) {
+            continue;
+        }
+
+        $comp = trim(
+            (string) ($exp['company'] ??
+                ($exp['company_name'] ??
+                    ($exp['organization'] ??
+                        ($exp['organisation'] ??
+                            ($exp['work_organisation'] ?? ($exp['work_organization'] ?? ($exp['employer'] ?? ''))))))),
+        );
+        $role = trim(
+            (string) ($exp['title'] ??
+                ($exp['role'] ??
+                    ($exp['designation'] ??
+                        ($exp['position'] ??
+                            ($exp['job_title'] ?? ($exp['work_desgination'] ?? ($exp['work_designation'] ?? ''))))))),
+        );
+
+        // "Process Coordinator at Pansari Group" jaisa combined title ho to split karo
+        if ($comp === '' && stripos($role, ' at ') !== false) {
+            [$role, $comp] = array_map('trim', explode(' at ', $role, 2));
+        }
+
+        if ($comp === '' && $role === '') {
+            continue;
+        }
+
+        $dates = '';
+        if (!empty($exp['start_date']) || !empty($exp['end_date'])) {
+            $dates = trim(($exp['start_date'] ?? '') . ' - ' . ($exp['end_date'] ?? 'Present'));
+        } elseif (!empty($exp['exp_date'])) {
+            $dates = trim($exp['exp_date']);
+        } elseif (!empty($exp['duration'])) {
+            $dates = trim($exp['duration']);
+        } elseif (!empty($exp['work_duration'])) {
+            $dates = trim($exp['work_duration']);
+        }
+
+        $desc =
+            $exp['description'] ??
+            ($exp['work_exp_summary'] ??
+                ($exp['work_experience'] ?? ($exp['company_description'] ?? ($exp['responsibilities'] ?? ''))));
+        if (is_array($desc)) {
+            $desc = implode(' • ', array_filter($desc, 'is_scalar'));
+        }
+
+        $dupKey = strtolower(preg_replace('/\s+/', '', $comp . '|' . $role . '|' . $dates));
+        if (isset($seenExp[$dupKey])) {
+            continue;
+        }
+        $seenExp[$dupKey] = true;
+
+        $experienceItems[] = [
+            'company' => $comp,
+            'title' => $role,
+            'dates' => $dates,
+            'description' => trim((string) $desc),
+            'industry' => is_scalar($exp['industry'] ?? null) ? $exp['industry'] : '',
+        ];
+    }
+
+    // 2. Education Extraction (Support all key variations: degree, education_type, qualification, course, college, university, institution, school, year, term, score)
+    $rawEdu = [];
+    foreach (['education', 'educations'] as $eduKey) {
+        if (!empty($parsed[$eduKey]) && is_array($parsed[$eduKey])) {
+            $rawEdu = array_merge($rawEdu, $parsed[$eduKey]);
+        }
+    }
+    if (empty($rawEdu) && !empty($candidate?->education_details)) {
+        $decEdu = is_string($candidate->education_details)
+            ? json_decode($candidate->education_details, true)
+            : $candidate->education_details;
+        if (is_array($decEdu)) {
+            $rawEdu = $decEdu;
+        }
+    }
+
+    // Normalize + duplicate remove (degree + institution + year)
+    $educationItems = [];
+    $seenEdu = [];
+    foreach ($rawEdu as $edu) {
+        if (is_string($edu)) {
+            $edu = json_decode($edu, true);
+        }
+        if (!is_array($edu)) {
+            continue;
+        }
+
+        $dDeg = trim(
+            (string) ($edu['degree'] ??
+                ($edu['education_type'] ?? ($edu['qualification'] ?? ($edu['course'] ?? ($edu['level'] ?? ''))))),
+        );
+        $dInst = trim(
+            (string) ($edu['institution'] ??
+                ($edu['education_name'] ??
+                    ($edu['college'] ?? ($edu['college_school'] ?? ($edu['university'] ?? ($edu['school'] ?? '')))))),
+        );
+        $dYr = trim(
+            (string) ($edu['year'] ??
+                ($edu['education_year'] ?? ($edu['education_date'] ?? ($edu['term'] ?? ($edu['duration'] ?? ''))))),
+        );
+
+        if ($dDeg === '' && $dInst === '') {
+            continue;
+        }
+
+        $eduKeyStr = strtolower(preg_replace('/\s+/', '', $dDeg . '|' . $dInst . '|' . $dYr));
+        if (isset($seenEdu[$eduKeyStr])) {
+            continue;
+        }
+        $seenEdu[$eduKeyStr] = true;
+
+        $educationItems[] = array_merge($edu, ['degree' => $dDeg, 'institution' => $dInst, 'year' => $dYr]);
+    }
+    if (empty($educationItems) && !empty($candidate?->highest_qualification)) {
+        $educationItems[] = [
+            'degree' => $candidate->highest_qualification,
+            'year' => $candidate->highest_qualification_year ?? null,
+            'institution' => $candidate->highest_qualification_type ?? 'Recorded Qualification',
+        ];
+    }
+
+    // 3. Overall Experience Calculation
+    $overallExp = 'N/A';
+    if (!empty($parsed['experience']) && is_scalar($parsed['experience'])) {
+        $overallExp = (string) $parsed['experience'];
+    } elseif (!empty($parsed['total_experience']) && is_scalar($parsed['total_experience'])) {
+        $overallExp = (string) $parsed['total_experience'];
+    } elseif (!empty($candidate?->total_experience)) {
+        $overallExp = (string) $candidate->total_experience;
+    }
+    if (is_numeric($overallExp)) {
+        $overallExp = $overallExp == 1 ? '1 Year' : $overallExp . ' Years';
+    }
+    if ($overallExp === 'N/A' || $overallExp === '0' || empty($overallExp)) {
+        if (!empty($experienceItems)) {
+            $countExp = count($experienceItems);
+            $overallExp = $countExp . ' ' . ($countExp > 1 ? 'Companies / Roles' : 'Role Recorded');
+        }
+    }
+
+    // 4. Parsing Accuracy / Score Calculation
+    $accuracy = null;
+    if (!empty($parsed['accuracy'])) {
+        $rawAcc = preg_replace('/[^0-9]/', '', (string) $parsed['accuracy']);
+        if (!empty($rawAcc)) {
+            $accuracy = (int) $rawAcc;
+        }
+    }
+    if ($accuracy === null) {
+        $score = 0;
+        if (!empty($parsed['full_name']) || !empty($parsed['name']) || !empty($candidate?->name)) {
+            $score += 15;
+        }
+        if (
+            !empty($parsed['contact']) ||
+            !empty($parsed['mobile']) ||
+            !empty($parsed['phone']) ||
+            !empty($candidate?->mobile)
+        ) {
+            $score += 15;
+        }
+        if (!empty($parsed['email']) || !empty($candidate?->email)) {
+            $score += 10;
+        }
+        if ($overallExp !== 'N/A') {
+            $score += 15;
+        }
+        if (!empty($experienceItems)) {
+            $score += 20;
+        }
+        if (!empty($educationItems)) {
+            $score += 15;
+        }
+        if (!empty($parsed['skills']) || !empty($candidate?->skills)) {
+            $score += 10;
+        }
+        $accuracy = min(100, max(30, $score));
+    }
+    $accuracyBadgeClass =
+        $accuracy >= 80 ? 'bg-success text-white' : ($accuracy >= 50 ? 'bg-warning text-dark' : 'bg-danger text-white');
+
+    // 5. Location & Address
+    $locObj = $parsed['location'] ?? [];
+    $address =
+        $candidate?->address ??
+        ($parsed['candidate_address'] ?? ($parsed['address'] ?? ($parsed['current_location'] ?? null)));
+    if (empty($address)) {
+        if (is_array($locObj)) {
+            $address =
+                $locObj['address'] ??
+                ($locObj['city'] ?? '') .
+                    (!empty($locObj['state']) ? ', ' . $locObj['state'] : '') .
+                    (!empty($locObj['country']) ? ', ' . $locObj['country'] : '');
+        } elseif (is_string($locObj)) {
+            $address = $locObj;
+        }
+    }
+    $city = !empty($candidate?->city)
+        ? $candidate->city
+        : (is_array($locObj)
+            ? $locObj['city'] ?? ''
+            : $parsed['city'] ?? '');
+    $pincode =
+        $candidate?->pin_code ??
+        ($candidate?->pincode ??
+            ($parsed['pincode_postal_code'] ??
+                ($parsed['pincode'] ??
+                    (is_array($locObj) ? $locObj['postal_code'] ?? ($locObj['pincode'] ?? null) : null) ??
+                    'N/A')));
+
+    // 6. Personal details
+    $dob = $getVal(['date_of_birth', 'dob', 'birth_date']);
+    $age = $getVal(['age']);
+    $gender = $getVal(['gender', 'Gender']);
+    $maritalStatus = $getVal(['marital_status', 'MaritalStatus']);
+    $languages = $getVal(['languages', 'known_languages', 'languages_known', 'language']);
+    $communication = $getVal(['communication', 'communication_rating']);
+    $industry = $getVal(['industry', 'domain']);
+    $source = $getVal(['source', 'domain', 'extraction_method']);
+    $nationalType = $getVal(['national_or_international']);
+    $aadhar = $getVal(['aadhar_card', 'aadhar']);
+    $fatherName = $getVal(['father_name', 'fathers_name', 'father', 'FatherName', 'Father_Name']);
+    $motherName = $getVal(['mother_name', 'mothers_name', 'mother', 'MotherName', 'Mother_Name']);
+    $pan = $getVal(['pan_card', 'pan']);
+    $relocate = $getVal(['willing_to_relocate']);
+
+    // 7. Current Role & Compensation
+    $firstExp = !empty($experienceItems) ? $experienceItems[0] : [];
+    $currentComp = $getVal(['current_company', 'company']);
+    if ($currentComp === 'N/A' && !empty($firstExp['company'])) {
+        $currentComp = $firstExp['company'];
+    }
+    if ($currentComp === 'N/A' && !empty($firstExp['company_name'])) {
+        $currentComp = $firstExp['company_name'];
+    }
+
+    $currentDesig = $getVal(['current_title', 'current_designation', 'designation', 'role']);
+    if ($currentDesig === 'N/A' && !empty($firstExp['title'])) {
+        $currentDesig = $firstExp['title'];
+    }
+    if ($currentDesig === 'N/A' && !empty($firstExp['role'])) {
+        $currentDesig = $firstExp['role'];
+    }
+
+    $currentSalary = $getVal(['current_salary', 'current_ctc']);
+    $expectedSalary = $getVal(['expected_salary', 'expected_ctc']);
+    $noticePeriod = $getVal(['notice_period', 'notice_period_days']);
+    $salaryType = $getVal(['salary_type', 'pay_type']);
+    $prefLocation = $getVal(['pref_location', 'preferred_location']);
+    $currentLocation = $getVal(['current_location', 'location']);
+    if ($currentLocation === 'N/A' && !empty($city)) {
+        $currentLocation = $city;
+    }
+
+    // 8. Skills List
+    $skillsList = [];
+    if (!empty($candidate?->skills)) {
+        if (is_array($candidate->skills)) {
+            $skillsList = $candidate->skills;
+        } else {
+            $skillsList = array_map('trim', explode(',', $candidate->skills));
+        }
+    } elseif (!empty($parsed['skills'])) {
+        if (is_array($parsed['skills'])) {
+            $skillsList = $parsed['skills'];
+        } else {
+            $skillsList = array_map('trim', explode(',', $parsed['skills']));
+        }
+    }
+    $skillsList = array_filter($skillsList);
+
+    $summary = $parsed['summary'] ?? ($parsed['career_objective'] ?? ($parsed['profile_summary'] ?? null));
+    $certifications = $parsed['certifications'] ?? ($parsed['certificates'] ?? []);
+    $projects = $parsed['projects'] ?? ($parsed['project_details'] ?? []);
+@endphp
+
+<style>
+    #rightModal .modal-dialog {
+        width: 780px !important;
+        max-width: 92vw !important;
+    }
+
+    .candidate-drawer-card {
+        border-radius: 8px;
+        border: 1px solid #e2e8f0;
+        background: #fff;
+        margin-bottom: 1rem;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    }
+
+    .candidate-drawer-header {
+        background: #f8fafc;
+        border-bottom: 1px solid #e2e8f0;
+        padding: 0.6rem 1rem;
+        font-weight: 700;
+        color: #1e293b;
+        font-size: 0.9rem;
+    }
+
+    .candidate-drawer-body {
+        padding: 1rem;
+    }
+</style>
+
+<div class="modal-header py-3 px-3 bg-white border-bottom shadow-sm">
+    <div class="d-flex align-items-center justify-content-between w-100">
+        <div class="d-flex align-items-center">
+            @if (!empty($candidate?->candidate_image))
+                <img src="{{ asset('candidate_images/' . $candidate->candidate_image) }}"
+                    class="rounded-circle me-3 border shadow-sm" style="width:55px; height:55px; object-fit:cover;">
+            @else
+                <img src="https://cdn-icons-png.flaticon.com/512/3135/3135715.png"
+                    class="rounded-circle me-3 border shadow-sm" style="width:55px; height:55px;">
+            @endif
+            <div>
+                <div class="d-flex align-items-center flex-wrap gap-2">
+                    <h5 class="mb-0 text-dark font-weight-bold" style="font-size:1.15rem;">
+                        {{ strtoupper($candidate?->name ?? ($parsed['full_name'] ?? ($parsed['name'] ?? 'CANDIDATE'))) }}
+                    </h5>
+                    <span class="badge {{ $accuracyBadgeClass }} px-2 py-1" style="font-size:0.75rem; font-weight:600;">
+                        <i class="fa fa-bullseye me-1"></i> Parsing Accuracy: {{ $accuracy }}%
+                    </span>
+                    <span class="badge bg-primary px-2 py-1" style="font-size:0.75rem; font-weight:600;">
+                        <i class="fa fa-clock me-1"></i> Total Exp: {{ $overallExp }}
+                    </span>
+                </div>
+                <div class="text-muted font-13 mt-1">
+                    <span class="me-2"><i class="fa fa-briefcase text-primary me-1"></i>
+                        {{ $currentDesig !== 'N/A' ? $currentDesig : $candidate?->current_title ?? 'Role Not Specified' }}</span>
+                    @if ($currentComp !== 'N/A')
+                        <span class="text-secondary"><i class="fa fa-building me-1"></i> {{ $currentComp }}</span>
+                    @endif
+                </div>
+            </div>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            @if (!empty($display_action_button))
+                <a target="_blank" href="{{ route('candidate.edit', $candidate->id ?? 0) }}"
+                    class="btn btn-sm btn-primary px-3 shadow-sm"><i class="fa fa-edit me-1"></i> Edit Profile</a>
+            @endif
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal"><i
+                    class="fa fa-times"></i></button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-body p-3 bg-light" style="max-height: 85vh; overflow-y: auto;">
+
+    <!-- Top Highlights Banner -->
+    <div class="candidate-drawer-card border-0 mb-3"
+        style="background:linear-gradient(135deg, #1e293b, #334155); color:#fff;">
+        <div class="card-body py-2 px-3">
+            <div class="row align-items-center text-center text-md-start g-2">
+                <div class="col-md-6 col-6">
+                    <small class="text-light opacity-75 d-block" style="font-size:11px;">OVERALL EXPERIENCE</small>
+                    <span class="font-weight-bold text-white" style="font-size:14px;"><i
+                            class="fa fa-briefcase text-warning me-1"></i> {{ $overallExp }}</span>
+                </div>
+                <div class="col-md-6 col-6">
+                    <small class="text-light opacity-75 d-block" style="font-size:11px;">PARSING SCORE</small>
+                    <span class="font-weight-bold text-success" style="font-size:14px;"><i
+                            class="fa fa-check-circle me-1"></i> {{ $accuracy }}% Verified</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <!-- Navigation Tabs -->
+    <ul class="nav nav-pills bg-white p-1 rounded border shadow-sm mb-3" role="tablist">
+        <li class="nav-item">
+            <a class="nav-link active font-weight-bold py-1 px-3" href="#details-tab{{ $candidate?->id }}"
+                data-bs-toggle="tab" role="tab"><i class="fa fa-id-card me-1 text-primary"></i> Complete Profile</a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link font-weight-bold py-1 px-3" href="#resume-tab{{ $candidate?->id }}" data-bs-toggle="tab"
+                role="tab"><i class="fa fa-file-pdf me-1 text-danger"></i> Resume Document</a>
+        </li>
+    </ul>
+
+    <div class="tab-content">
+        <!-- COMPLETE JSON PROFILE TAB -->
+        <div id="details-tab{{ $candidate?->id }}" class="tab-pane fade show active" role="tabpanel">
+
+            @if (!empty($summary))
+                <div class="candidate-drawer-card border-0 mb-3"
+                    style="background:#fff; border-left:4px solid #4361ee !important;">
+                    <div class="candidate-drawer-body py-2 px-3">
+                        <h6 class="text-primary font-weight-bold mb-1"><i class="fa fa-quote-left me-1"></i>
+                            Professional Career Summary / Objective</h6>
+                        <p class="text-dark mb-0 font-13" style="line-height:1.5;">{{ $summary }}</p>
+                    </div>
+                </div>
+            @endif
+
+            <!-- 1. Personal & Contact Information -->
+            <div class="candidate-drawer-card mb-3">
+                <div class="candidate-drawer-header">
+                    <i class="fa fa-user-circle text-primary me-2"></i> 1. Personal & Contact Information
+                </div>
+                <div class="candidate-drawer-body">
+                    <div class="row g-3">
+                        <div class="col-md-4 col-sm-6">
+                            <small class="text-muted d-block font-11">Candidate Name</small>
+                            <span
+                                class="font-weight-bold text-dark">{{ $candidate?->name ?? ($parsed['full_name'] ?? ($parsed['name'] ?? 'N/A')) }}</span>
+                        </div>
+                        <div class="col-md-4 col-sm-6">
+                            <small class="text-muted d-block font-11">Mobile Number</small>
+                            <span class="font-weight-bold text-dark">
+                                @php $mob = $candidate?->mobile ?? ($parsed['contact'] ?? ($parsed['mobile'] ?? ($parsed['phone'] ?? 'N/A'))); @endphp
+                                @if ($mob !== 'N/A')
+                                    <a href="tel:{{ $mob }}" class="text-dark text-decoration-none"><i
+                                            class="fa fa-phone text-success me-1"></i> {{ $mob }}</a>
+                                @else
+                                    N/A
+                                @endif
+                            </span>
+                        </div>
+                        <div class="col-md-4 col-sm-6">
+                            <small class="text-muted d-block font-11">Email Address</small>
+                            <span class="font-weight-bold text-dark">
+                                @php $em = $candidate?->email ?? ($parsed['email'] ?? 'N/A'); @endphp
+                                @if ($em !== 'N/A')
+                                    <a href="mailto:{{ $em }}" class="text-dark text-decoration-none"><i
+                                            class="fa fa-envelope text-danger me-1"></i> {{ $em }}</a>
+                                @else
+                                    N/A
+                                @endif
+                            </span>
+                        </div>
+                        <div class="col-md-4 col-sm-6">
+                            <small class="text-muted d-block font-11">Date of Birth / Age</small>
+                            <span class="font-weight-bold text-dark">{{ $dob }} @if ($age !== 'N/A' && $age)
+                                    (Age: {{ $age }})
+                                @endif
+                            </span>
+                        </div>
+                        <div class="col-md-4 col-sm-6">
+                            <small class="text-muted d-block font-11">Gender</small>
+                            <span class="font-weight-bold text-dark text-capitalize">{{ $gender }}</span>
+                        </div>
+                        <div class="col-md-4 col-sm-6">
+                            <small class="text-muted d-block font-11">Marital Status</small>
+                            <span class="font-weight-bold text-dark text-capitalize">{{ $maritalStatus }}</span>
+                        </div>
+                        <div class="col-md-4 col-sm-6">
+                            <small class="text-muted d-block font-11">Languages Known</small>
+                            <span class="font-weight-bold text-dark">{{ $languages }}</span>
+                        </div>
+                        <div class="col-md-4 col-sm-6">
+                            <small class="text-muted d-block font-11">Communication Skill</small>
+                            <span class="font-weight-bold text-dark">{{ $communication }}</span>
+                        </div>
+                        <div class="col-md-4 col-sm-6">
+                            <small class="text-muted d-block font-11">Source / Platform</small>
+                            <span class="font-weight-bold text-dark">{{ $source }}</span>
+                        </div>
+                        @if ($fatherName !== 'N/A')
+                            <div class="col-md-4 col-sm-6">
+                                <small class="text-muted d-block font-11">Father's Name</small>
+                                <span class="font-weight-bold text-dark"><i
+                                        class="fa fa-user-tie text-secondary me-1"></i> {{ $fatherName }}</span>
+                            </div>
+                        @endif
+                        @if ($motherName !== 'N/A')
+                            <div class="col-md-4 col-sm-6">
+                                <small class="text-muted d-block font-11">Mother's Name</small>
+                                <span class="font-weight-bold text-dark"><i
+                                        class="fa fa-female text-secondary me-1"></i> {{ $motherName }}</span>
+                            </div>
+                        @endif
+                        @if ($aadhar !== 'N/A' || $pan !== 'N/A')
+                            <div class="col-md-4 col-sm-6">
+                                <small class="text-muted d-block font-11">Govt ID (PAN / Aadhar)</small>
+                                <span class="font-weight-bold text-dark">{{ $pan !== 'N/A' ? 'PAN: ' . $pan : '' }}
+                                    {{ $aadhar !== 'N/A' ? 'Aadhar: ' . $aadhar : '' }}</span>
+                            </div>
+                        @endif
+                        <div class="col-12 border-top pt-2">
+                            <div class="row g-2">
+                                <div class="col-md-8">
+                                    <small class="text-muted d-block font-11">Full Address / Location</small>
+                                    <span class="font-weight-bold text-dark">{{ $address ?: 'N/A' }}</span>
+                                </div>
+                                <div class="col-md-4">
+                                    <small class="text-muted d-block font-11">Pincode / Postal Code</small>
+                                    <span class="font-weight-bold text-dark">{{ $pincode }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. Education Qualifications (All Degrees, Colleges, Years & Scores) -->
+            <div class="candidate-drawer-card mb-3">
+                <div class="candidate-drawer-header d-flex justify-content-between align-items-center">
+                    <span><i class="fa fa-graduation-cap text-warning me-2"></i> 2. Education Qualifications</span>
+                    <span class="badge bg-warning text-dark font-weight-600">{{ count($educationItems) }}
+                        Qualifications</span>
+                </div>
+                <div class="candidate-drawer-body">
+                    @if (!empty($educationItems))
+                        <div class="row g-3">
+                            @foreach ($educationItems as $idx => $edu)
+                                @php
+                                    $deg =
+                                        $edu['degree'] ??
+                                        ($edu['education_type'] ??
+                                            ($edu['qualification'] ?? ($edu['course'] ?? 'Degree / Qualification')));
+                                    $inst =
+                                        $edu['institution'] ??
+                                        ($edu['education_name'] ??
+                                            ($edu['college'] ??
+                                                ($edu['university'] ?? ($edu['school'] ?? 'Institution'))));
+                                    $yr =
+                                        $edu['year'] ??
+                                        ($edu['education_year'] ??
+                                            ($edu['education_date'] ?? ($edu['term'] ?? ($edu['duration'] ?? ''))));
+                                    $score =
+                                        $edu['score'] ??
+                                        ($edu['percentage'] ?? ($edu['cgpa'] ?? ($edu['grade'] ?? '')));
+                                    $field =
+                                        $edu['field_of_study'] ?? ($edu['specialization'] ?? ($edu['stream'] ?? ''));
+                                @endphp
+                                <div class="col-md-6">
+                                    <div class="p-3 border rounded bg-white h-100 shadow-xs">
+                                        <div class="d-flex justify-content-between align-items-start">
+                                            <h6 class="text-dark font-weight-bold mb-1 font-13">{{ trim($deg) }}
+                                            </h6>
+                                            @if ($yr)
+                                                <span class="badge bg-light text-dark border font-11"><i
+                                                        class="fa fa-calendar-alt me-1 text-secondary"></i>
+                                                    {{ trim($yr) }}</span>
+                                            @endif
+                                        </div>
+                                        @if ($inst && $inst !== 'Institution')
+                                            <div class="text-primary font-12 font-weight-600 mb-1"><i
+                                                    class="fa fa-university me-1"></i> {{ trim($inst) }}</div>
+                                        @endif
+                                        @if ($field)
+                                            <small class="text-secondary d-block font-11"><i
+                                                    class="fa fa-book-open me-1"></i> Specialization:
+                                                {{ $field }}</small>
+                                        @endif
+                                        @if ($score)
+                                            <span class="badge bg-soft-success text-success border font-11 mt-1"><i
+                                                    class="fa fa-award me-1"></i> Grade/Score:
+                                                {{ $score }}</span>
+                                        @endif
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    @else
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <small class="text-muted d-block font-11">Highest Qualification</small>
+                                <span
+                                    class="font-weight-bold text-dark">{{ $candidate?->highest_qualification_type ?? '' }}
+                                    {{ $candidate?->highest_qualification ? 'In ' . $candidate->highest_qualification : 'N/A' }}</span>
+                            </div>
+                            <div class="col-md-6">
+                                <small class="text-muted d-block font-11">Passing Year</small>
+                                <span
+                                    class="font-weight-bold text-dark">{{ $candidate?->highest_qualification_year ?? 'N/A' }}</span>
+                            </div>
+                        </div>
+                    @endif
+                </div>
+            </div>
+
+            <!-- 3. Overall Experience & Work History Timeline -->
+            <div class="candidate-drawer-card mb-3">
+                <div class="candidate-drawer-header d-flex justify-content-between align-items-center">
+                    <span><i class="fa fa-briefcase text-info me-2"></i> 3. Work Experience & Employment History</span>
+                    <span class="badge bg-primary text-white font-weight-bold px-2 py-1"><i
+                            class="fa fa-calendar-check me-1"></i> Total Exp: {{ $overallExp }}</span>
+                </div>
+                <div class="candidate-drawer-body">
+                    @if (!empty($experienceItems))
+                        <div class="timeline">
+                            @foreach ($experienceItems as $idx => $exp)
+                                @php
+                                    $comp = $exp['company'];
+                                    $role = $exp['title'] ?: 'Role Not Specified';
+                                    $dates = $exp['dates'];
+                                    $desc = $exp['description'];
+                                    $ind = $exp['industry'];
+                                @endphp
+                                <div class="border rounded p-3 mb-2 bg-white shadow-xs">
+                                    <div class="d-flex justify-content-between align-items-start flex-wrap">
+                                        <div>
+                                            <h6 class="text-dark font-weight-bold mb-0 font-14">{{ $role }}
+                                            </h6>
+                                            @if ($comp)
+                                                <div class="text-primary font-weight-bold font-13"><i
+                                                        class="fa fa-building me-1"></i> {{ $comp }}</div>
+                                            @endif
+                                        </div>
+                                        <div class="text-end">
+                                            <span class="badge bg-light text-dark border"><i
+                                                    class="fa fa-calendar-alt me-1 text-secondary"></i>
+                                                {{ $dates ?: 'Tenure Not Specified' }}</span>
+                                        </div>
+                                    </div>
+                                    @if ($ind)
+                                        <div class="mt-1"><span
+                                                class="badge bg-soft-info text-info border font-11"><i
+                                                    class="fa fa-tag me-1"></i> {{ $ind }}</span></div>
+                                    @endif
+                                    @if ($desc)
+                                        <div class="mt-2 pt-2 border-top">
+                                            <small class="text-muted font-weight-600 d-block mb-1">Key Responsibilities
+                                                & Description:</small>
+                                            <p class="text-dark font-12 mb-0" style="line-height:1.5;">
+                                                {{ $desc }}</p>
+                                        </div>
+                                    @endif
+                                </div>
+                            @endforeach
+                        </div>
+                    @else
+                        <div class="row g-3">
+                            <div class="col-md-4 col-sm-6">
+                                <small class="text-muted d-block font-11">Total Experience</small>
+                                <span class="font-weight-bold text-dark text-primary">{{ $overallExp }}</span>
+                            </div>
+                            <div class="col-md-4 col-sm-6">
+                                <small class="text-muted d-block font-11">Current Company</small>
+                                <span class="font-weight-bold text-dark">{{ $currentComp }}</span>
+                            </div>
+                            <div class="col-md-4 col-sm-6">
+                                <small class="text-muted d-block font-11">Current Designation</small>
+                                <span class="font-weight-bold text-dark">{{ $currentDesig }}</span>
+                            </div>
+                            <div class="col-md-4 col-sm-6">
+                                <small class="text-muted d-block font-11">Industry / Domain</small>
+                                <span class="font-weight-bold text-dark">{{ $industry }}</span>
+                            </div>
+                        </div>
+                    @endif
+                </div>
+            </div>
+
+            <!-- 4. Key Skills & Competencies -->
+            <div class="candidate-drawer-card mb-3">
+                <div class="candidate-drawer-header">
+                    <i class="fa fa-tools text-success me-2"></i> 4. Key Skills & Competencies
+                    ({{ count($skillsList) }})
+                </div>
+                <div class="candidate-drawer-body">
+                    @if (!empty($skillsList))
+                        <div class="d-flex flex-wrap gap-2">
+                            @foreach ($skillsList as $sk)
+                                <span class="badge bg-soft-primary text-primary px-3 py-2 border"
+                                    style="font-size:12px; font-weight:500; border-radius:6px;">
+                                    <i class="fa fa-check me-1 text-success"></i> {{ trim($sk) }}
+                                </span>
+                            @endforeach
+                        </div>
+                    @else
+                        <p class="text-muted mb-0 font-13">
+                            {{ $candidate?->skills ?: 'No skills specified in parsed document.' }}</p>
+                    @endif
+                </div>
+            </div>
+
+        </div>
+
+        <!-- RESUME TAB -->
+        <div id="resume-tab{{ $candidate?->id }}" class="tab-pane fade" role="tabpanel">
+            @if ($candidate?->resume_file || !empty($parsed))
+                <iframe src="{{ route('candidate.view_resume', $candidate->id) }}" frameborder="0" width="100%"
+                    height="600px" style="border:1px solid #ddd; border-radius:8px; background:#fff;"></iframe>
+            @else
+                <div class="text-center py-5 bg-white rounded">
+                    <i class="fa fa-file-alt fa-3x text-muted mb-3"></i>
+                    <p class="text-muted">No resume document available for this candidate.</p>
+                </div>
+            @endif
+        </div>
+
+
+    </div>
+</div>

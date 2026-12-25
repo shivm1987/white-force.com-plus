@@ -1,0 +1,304 @@
+* {
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+}
+
+.main {
+  position: fixed;
+  top: auto;
+  bottom:auto;
+  left: 0;
+  width: 180%;
+  height: 500px;
+  z-index: -1;
+  overflow: hidden;
+}
+
+.card {
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+  text-align: center;
+  display: inline-block;
+  border-radius: 5%;
+  width: 10rem;
+  z-index: -3;
+}
+
+.img-cards {
+  position: relative;
+  /* rotate: 165deg; */
+  gap: 10px;
+  top: 1px;
+}
+
+.profile-photo {
+  width: 60%;
+  height: 60%;
+  margin-top: 5px;
+  border: 2px solid white;
+  border-radius: 100%;
+}
+
+.details .name {
+  margin: 0;
+  font-size: 0.8em;
+  font-weight: 600;
+}
+
+.details .designation {
+  margin: 0;
+  text-decoration: solid;
+  opacity: 0.4;
+  font-weight: 600;
+  font-size: 0.7em;
+}
+
+@keyframes scrollLeft {
+  to {
+    left: -15rem;
+  }
+}
+
+@keyframes scrollRight {
+  from {
+    left: -15rem;
+  }
+
+  to {
+    right: 100%;
+  }
+}
+
+.card {
+  position: absolute;
+  left: 100%;
+  animation-name: scrollLeft;
+  animation-duration: 60s;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.cardR {
+  position: absolute;
+  right: 100%;
+  animation-name: scrollRight;
+  animation-duration: 60s;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.card-1 {
+  animation-delay: calc(60s / 16 * (16 - 1) * -1);
+}
+
+.card-2 {
+  animation-delay: calc(60s / 16 * (16 - 2) * -1);
+}
+
+.card-3 {
+  animation-delay: calc(60s / 16 * (16 - 3) * -1);
+}
+
+.card-4 {
+  animation-delay: calc(60s / 16 * (16 - 4) * -1);
+}
+.card-5 {
+  animation-delay: calc(60s / 16 * (16 - 5) * -1);
+}
+
+.card-6 {
+  animation-delay: calc(60s / 16 * (16 - 6) * -1);
+}
+
+.card-7 {
+  animation-delay: calc(60s / 16 * (16 - 7) * -1);
+}
+
+.card-8 {
+  animation-delay: calc(60s / 16 * (16 - 8) * -1);
+}
+
+.card-9 {
+  animation-delay: calc(60s / 16 * (16 - 9) * -1);
+}
+
+.card-10 {
+  animation-delay: calc(60s / 16 * (16 - 10) * -1);
+}
+
+.card-11 {
+  animation-delay: calc(60s / 16 * (16 - 11) * -1);
+}
+
+.card-12 {
+  animation-delay: calc(60s / 16 * (16 - 12) * -1);
+}
+
+.card-13 {
+  animation-delay: calc(60s / 16 * (16 - 13) * -1);
+}
+
+.card-14 {
+  animation-delay: calc(60s / 16 * (16 - 14) * -1);
+}
+
+.card-15 {
+  animation-delay: calc(60s / 16 * (16 - 15) * -1);
+}
+
+.card-16 {
+  animation-delay: calc(60s / 16 * (16 - 16) * -1);
+}
+
+.img-cards-row2 {
+  position: relative;
+  /* gap: 10px; */
+  top: 335px;
+  /* z-index: -1; */
+}
+
+/* login-card */
+
+body {
+  background-image: url(newback.png);
+  background-size: cover;
+  background-position: center;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+
+  width: 100%;
+  overflow: hidden;
+}
+.ring {
+  position: relative;
+  width: 500px;
+  height: 500px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.ring i {
+  position: absolute;
+  inset: 0;
+  border: 2px solid #1b1b1b71;
+  transition: 0.5s;
+}
+.ring i:nth-child(1) {
+  border-radius: 38% 62% 63% 37% / 41% 44% 56% 59%;
+  animation: animate 6s linear infinite;
+}
+.ring i:nth-child(2) {
+  border-radius: 41% 44% 56% 59%/38% 62% 63% 37%;
+  animation: animate 4s linear infinite;
+}
+.ring i:nth-child(3) {
+  border-radius: 41% 44% 56% 59%/38% 62% 63% 37%;
+  animation: animate2 10s linear infinite;
+}
+.ring:hover i {
+  border: 6px solid var(--clr);
+  filter: drop-shadow(10px 0 40px var(--clr));
+}
+@keyframes animate {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+@keyframes animate2 {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+.login {
+  position: absolute;
+  width: 500px;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-direction: column;
+  gap: 20px;
+  border-radius: 100%;
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+  backdrop-filter: blur(7.2px);
+  -webkit-backdrop-filter: blur(7.2px);
+
+  /* -webkit-box-shadow: 0px 0px 133px 89px rgba(3, 20, 15, 0.91);
+  -moz-box-shadow: 0px 0px 133px 89px rgba(3, 20, 15, 0.91);
+  box-shadow: 0px 0px 133px 89px rgba(3, 20, 15, 0.91); */
+}
+.login h2 {
+  font-size: 2em;
+  color: #535353e1;
+}
+.login .inputBx {
+  position: relative;
+  width: 60%;
+}
+.login .inputBx input {
+  position: relative;
+  width: 88%;
+  padding: 12px 20px;
+  background: transparent;
+  border: 2px solid #4e4e4e;
+  border-radius: 40px;
+  font-size: 1.2em;
+  color: #000000;
+  box-shadow: none;
+  outline: none;
+}
+
+.login .inputBx input[type="submit"] {
+  width: 100%;
+  background: #0078ff;
+  background: linear-gradient(45deg, #ff357a, #fff172);
+  border: none;
+  cursor: pointer;
+  color: white;
+  font-size: 1.3em;
+  font-weight: 600;
+}
+.login .inputBx input::placeholder {
+  color: rgba(7, 7, 7, 0.75);
+}
+.login .links {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+}
+.login .links a {
+  color: #fff;
+  text-decoration: none;
+}
+
+/* logo animation */
+
+@keyframes animate-y {
+  0%,
+  30% {
+    transform: rotateY(0deg);
+  }
+  100%,
+  70% {
+    transform: rotateY(360deg);
+  }
+}
+
+.plus-logo {
+  animation: animate-y 2s linear infinite;
+}

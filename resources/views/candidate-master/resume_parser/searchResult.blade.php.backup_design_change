@@ -1,0 +1,116 @@
+<table class="table table-striped">
+    <thead>
+        <tr align="center">
+            <th style="width: 50px;">S.no</th>
+            <th>Upload By</th>
+            <th style="text-align: left; padding-left: 20px;">Candidate Details</th>
+            <th>Status</th>
+            <th>Response / Action</th>
+            <th>From <br> Parser(%)</th>
+            <th>After<br> Edit(%)</th>
+            <th>Created <br> Date</th>
+            <th>Edited <br>Date</th>
+        </tr>
+    </thead>
+    <tbody>
+
+@php
+    $currentPage = $all_resume_file->currentPage();
+    $itemsPerPage = $all_resume_file->perPage();
+    $serialNumber = ($currentPage - 1) * $itemsPerPage;
+@endphp
+
+        @forelse ($all_resume_file as $a => $resume_file)
+            <tr align="center">
+                <td>{{ ++$serialNumber }}</td>
+                @php $uploaded_by = \App\Models\User::where('id', $resume_file->uploaded_by)->value('name'); @endphp
+                <td><span class="badge badge-primary">{{ ucwords(strtolower($uploaded_by ?? '')) }}</span></td>
+                <td style="text-align: left; padding-left: 20px;">
+                    @php
+                        $candName = null;
+                        if (!empty($resume_file->candidate_id)) {
+                            $candName = \App\Models\Candidate::where('id', $resume_file->candidate_id)->value('name');
+                        }
+                        if (empty($candName) && !empty($resume_file->response)) {
+                            $resp = json_decode($resume_file->response, true);
+                            $candName = $resp['data']['name'] ?? ($resp['data']['full_name'] ?? null);
+                        }
+                        if (empty($candName)) {
+                            $candName = str_replace(['Naukri_', '.pdf', '.PDF'], '', $resume_file->file_name);
+                        }
+
+                        $errMsg = strtolower($resume_file->error_message ?? '');
+                        $isAlreadyAdded = str_contains($errMsg, 'already') || str_contains($errMsg, 'duplicate') || str_contains($errMsg, 'candidate updated');
+                    @endphp
+                    <div class="fw-bold text-dark" style="font-size: 14px; font-weight: 700;">
+                        <i class="fa fa-user text-primary me-1"></i> {{ ucwords(strtolower($candName)) }}
+                    </div>
+                    <small class="text-muted d-block mt-1">
+                        <a href="{{ $resume_file->link }}" target="_blank" class="text-secondary text-decoration-none" title="Download Original Resume">
+                            <i class="fa fa-file-pdf text-danger me-1"></i> {{ $resume_file->file_name }}
+                        </a>
+                    </small>
+                </td>
+                <td>
+                    @if ($isAlreadyAdded)
+                        <span class="badge" style="background-color: #17a2b8; color: #fff; font-size: 11px; padding: 5px 8px; border-radius: 4px;" title="Candidate already exists in database">
+                            <i class="fa fa-user-check me-1"></i> Already Added Candidate
+                        </span>
+                    @elseif ($resume_file->status == 0)
+                        <span class="badge badge-warning">Pending</span>
+                    @elseif ($resume_file->status == 1)
+                        <span class="badge badge-success">Success</span>
+                    @elseif ($resume_file->status == 2)
+                        <span class="badge badge-danger">Failed</span>
+                    @elseif ($resume_file->status == 3)
+                        <span class="badge badge-danger" style="background: #51475a;">Send To Queue</span>
+                    @endif
+                </td>
+                <td>
+                    @if (!empty($resume_file->candidate_id))
+                        <a type="button" class="btn btn-sm btn-outline-danger p-1" onclick="openDetails({{ $resume_file->candidate_id }})" title="View Candidate Profile"><i class="fa fa-eye" style="font-size: 15px; cursor:pointer;"></i></a>&nbsp;&nbsp;
+                        <a target="_blank" class="btn btn-sm btn-outline-success p-1" href="{{ route('candidate.edit', $resume_file->candidate_id ?? 0) }}" type="button" title="Edit Candidate"><i class="fa fa-pen-to-square" style="font-size: 15px;"></i></a>
+                        @if ($isAlreadyAdded)
+                            <small class="d-block text-muted mt-1" style="font-size: 11px;">Already in Database</small>
+                        @endif
+                    @else
+                        <small class="text-danger">{{ $resume_file->error_message ?: '-' }}</small>
+                    @endif
+                </td>
+                @php
+                    $pScore = $resume_file->parser_data_percentage;
+                    if (empty($pScore) && !empty($resume_file->candidate_id) && function_exists('calculateCandidateDataPercentage')) {
+                        $pScore = calculateCandidateDataPercentage($resume_file->candidate_id);
+                    }
+                @endphp
+                <td>{{ !empty($pScore) ? $pScore . '%' : '-' }}</td>
+                <td>{{ !empty($resume_file->edited_data_percentage) ? $resume_file->edited_data_percentage . '%' : '-' }}</td>
+                <td>{{ date('M d,Y', strtotime($resume_file->created_at)) }}</td>
+                <td>{{ $resume_file->edit_date ? date('M d, Y', strtotime($resume_file->edit_date)) : '-' }}</td>
+            </tr>
+        @empty
+            <tr>
+                <td colspan="9" class="text-center py-4 text-muted">No records found.</td>
+            </tr>
+        @endforelse
+    </tbody>
+</table>
+
+{{ $all_resume_file->links() }}
+
+<script>
+    function updateCountValues(total, success, pending, failed, edit_resumes) {
+        $('#totalCount').text(total);
+        $('#successCount').text(success);
+        $('#pendingCount').text(pending);
+        $('#failedCount').text(failed);
+        $('#edit_resumes').text(edit_resumes);
+    }
+
+    var total = {{ $all_resume_file->total() ?? 0 }};
+    var success = {{ $success_all_resume_file->total() ?? 0 }};
+    var pending = {{ $pending_all_resume_file->total() ?? 0 }};
+    var failed = {{ $failed_all_resume_file->total() ?? 0 }};
+    var edit_resumes = {{ !empty($edit_resumes) ? $edit_resumes->total() : 0 }};
+    updateCountValues(total, success, pending, failed, edit_resumes);
+</script>

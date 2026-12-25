@@ -1,0 +1,2390 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Controllers\CommonController;
+use App\Http\Controllers\Controller;
+use App\Http\Controllers\TimesjobController;
+use App\Jobs\adzunaIndia_Job;
+use App\Jobs\adzunaUSA_job;
+use App\Jobs\bebee_Job;
+use App\Jobs\builtin_Job;
+use App\Jobs\careerjet_Job;
+use App\Jobs\Canada_job;
+use App\Jobs\cari_Job;
+use App\Jobs\carrierblissJob;
+use App\Jobs\clickIndiaJob;
+use App\Jobs\cvLibrary_Job;
+use App\Jobs\drJob_job;
+use App\Jobs\easyhire_Job;
+use App\Jobs\econ_Job;
+use App\Jobs\eluta_Job;
+use App\Jobs\facebookJob;
+use App\Jobs\indeedJob;
+use App\Jobs\jazzhr_Job;
+use App\Jobs\jobgrinJob;
+use App\Jobs\jobinventory_Job;
+use App\Jobs\jobisite_Job;
+use App\Jobs\jobisjob_Job;
+use App\Jobs\jobrapidoJob;
+use App\Jobs\jobsoraJob;
+use App\Jobs\jobswype_Job;
+use App\Jobs\jobvertise_job;
+use App\Jobs\jobvertise_national_Job;
+use App\Jobs\joobleJob;
+use App\Jobs\joraJob;
+use App\Jobs\juju_Job;
+use App\Jobs\learn4good;
+use App\Jobs\linkedinAts_Job;
+use App\Jobs\linkedinJob;
+use App\Jobs\monsterJob;
+use App\Jobs\myJobHelper_Job;
+use App\Jobs\naukriJob;
+use App\Jobs\postJobFree_Job;
+use App\Jobs\reedJob;
+use App\Jobs\sercanto_Job;
+use App\Jobs\shineJob;
+use App\Jobs\talentJob;
+use App\Jobs\tanqeeb_UAE_Job;
+use App\Jobs\theIndiaJob;
+use App\Jobs\timesAscent_Job;
+use App\Jobs\timesjob_Job;
+use App\Jobs\whatsJob;
+use App\Jobs\whatsUSA_job;
+use App\Jobs\workcircle_Job;
+use App\Jobs\ziprecruiter_USA_Job;
+use App\Models\Candidate;
+use App\Models\CandidateResponse;
+use App\Models\CanadaJob;
+use App\Models\Cities;
+use App\Models\Client;
+use App\Models\ClientAllotment;
+use App\Models\Country;
+use App\Models\InterviewQuestions;
+use App\Models\JobDescription;
+use App\Models\JobPostedTo;
+use App\Models\JobPostingModel;
+use App\Models\JobsToClickIndia;
+use App\Models\Jobstonoukri;
+use App\Models\Jobs_to_google;
+use App\Models\Jobs_to_timesjobs;
+use App\Models\Job_to_facebooks;
+use App\Models\Jora;
+use App\Models\MonsterPostedJob;
+use App\Models\NewMonsterFieldArea;
+use App\Models\NewShineEducationStream;
+use App\Models\Pipeline;
+use App\Models\Portalresponse;
+use App\Models\Position;
+use App\Models\Shareposition;
+use App\Models\Shine;
+use App\Models\Stage;
+use App\Models\State;
+use App\Models\User;
+use App\Models\Ziprecruiter;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Session;
+use App\Models\JobGrin;
+
+
+class PositionController extends Controller
+{
+    public function index(Request $request)
+    {
+        $requestFor = $request->show ?? 0;
+        $totalPortal = 45;
+        if ($requestFor == 'created-by-me') {
+            $Positions = Position::withCount('successPortal', 'failedPortal')->where(['is_active' => '1', 'software_category' => (Auth::user()->software_category ?? 'onrole'), 'created_by' => Auth::user()->id])->orderBy('id', 'DESC')->paginate(10);
+            return view('pages.position.PositionList', compact('Positions', 'totalPortal', 'requestFor'));
+        }
+        // Check if the cached view exists
+        $page = isset($request->page) ? $request->page : 1;
+        $companyId = isset($request->id) ? $request->id : 0;
+        if (Cache::has('position_list_cache_' . Auth::user()->id . '_' . $page . '_' . $companyId)) {
+            return Cache::get('position_list_cache_' . Auth::user()->id . '_' . $page . '_' . $companyId);
+        }
+
+        $position_name = $request->global_position_search ?? '';
+        if ($request->id) {
+            $Positions = Position::withCount('successPortal', 'failedPortal')->where(['is_active' => '1', 'software_category' => (Auth::user()->software_category ?? 'onrole'), 'client_id' => $request->id])->orderBy('id', 'DESC')->paginate(10);
+            return view('pages.position.PositionList', compact('Positions', 'position_name', 'totalPortal', 'requestFor'));
+        } else {
+            $Positions = Position::withCount('successPortal', 'failedPortal')->where(['is_active' => '1', 'software_category' => (Auth::user()->software_category ?? 'onrole')])->orderBy('id', 'DESC');
+            if (Auth::user()->role !== "admin") {
+                $user = User::find(Auth::user()->id);
+                if ($user->role == 'assistant_manager') {
+                    //Assistant_manager
+                    $manager = getParent($user->id, 1);
+                    $teamIds = [$manager->parent->id, $manager->id, ...$manager->descendantIds()];
+                } else if ($user->role == 'talent_acquisition') {
+                    //talent_acquisition
+                    $manager = getParent($user->id, 2);
+                    $teamIds = [$manager->parent->id, $manager->id, ...$manager->descendantIds()];
+                } else if ($user->role == 'manager') {
+                    //Manager
+                    $teamIds = [$user->parent->id, $user->id, ...$user->descendantIds()];
+                } else {
+                    //child position
+                    $descendantIds = $user->descendantIds();
+                    $teamIds = [Auth::user()->id, ...$descendantIds];
+                }
+
+                $Positions = $Positions->whereIn('created_by', $teamIds);
+            }
+            $Positions = $Positions->paginate('10');
+
+            // return $Positions[0]->success_portal_count;
+        }
+
+        //Share By Me
+        if ($requestFor == 'shared-by-me') {
+            $shareWithMePositions = [];
+            $shareByMePositions = [];
+            $shareByMeIds = array_unique(Shareposition::where('sharebyid', Auth::user()->id)->pluck('positionId')->toArray());
+            $Positions = Position::whereIn('id', $shareByMeIds)->orderBy('id', 'DESC')->paginate(10);
+            return view('pages.position.PositionList', compact('Positions', 'position_name', 'shareByMePositions', 'shareWithMePositions', 'totalPortal', 'requestFor'));
+        }
+
+        // //Share With Me
+        if ($requestFor == 'shared-with-me') {
+            $shareByMePositions = [];
+            $shareWithMePositions = [];
+            $shareWithMeIds = Shareposition::where('sharetoId', Auth::user()->id)->pluck('positionId')->toArray();
+            $Positions = Position::whereIn('id', $shareWithMeIds)->orderBy('id', 'DESC')->paginate(10);
+            return view('pages.position.PositionList', compact('Positions', 'position_name', 'shareByMePositions', 'shareWithMePositions', 'totalPortal', 'requestFor'));
+        }
+        $shareWithMePositions = [];
+        $shareByMePositions = [];
+
+        return view('pages.position.PositionList', compact('Positions', 'position_name', 'shareByMePositions', 'shareWithMePositions', 'totalPortal', 'requestFor'));
+
+        $view = view('pages.position.PositionList', compact('Positions', 'position_name', 'shareByMePositions', 'shareWithMePositions', 'totalPortal', 'requestFor'))->render();
+
+        // If not cached, render the view and cache it
+        // // $view = view('your.view.name');
+        $cachedView = Cache::remember('position_list_cache_' . Auth::user()->id . '_' . $page . '_' . $companyId, 300, function () use ($view) {
+            return $view;
+        });
+
+        return $cachedView;
+    }
+
+    public function positionInfo(Request $request, $id)
+    {
+        $position = Position::with('findClientGet')->where(['id' => $id, 'software_category' => (Auth::user()->software_category ?? 'onrole')])->find($id);
+        return view('pages.position.positiondetails', compact('position', 'id'));
+    }
+
+    public function editPosition($id)
+    {
+        $position = Position::find($id);
+        $currentUser = User::find(Auth::user()->id);
+        $childUsers = $currentUser->descendantIds();
+        if (in_array(Auth::user()->role, ['manager', 'assistant_manager', 'talent_acquisition'])) {
+            $getupperHierarchy = User::where('software_category', Auth::user()->software_category)->whereIn('role', ['admin', 'business_head', 'general_manager'])->pluck('id')->toArray();
+            $parentids = array_diff($currentUser->ascendantIds(), $getupperHierarchy);
+            $childUsers = array_merge($childUsers, $parentids);
+        }
+        array_unshift($childUsers, $currentUser->id);
+
+        $allotted_clients = ClientAllotment::whereIn('alloted_to', $childUsers)->pluck('client_id')->toArray();
+        $clients = Client::where(function ($query) use ($childUsers, $allotted_clients) {
+            $query->whereIn('created_by', $childUsers)
+                ->orWhereIn('id', $allotted_clients);
+        })->where('is_active', 1)->where('software_category', Auth::user()->software_category)->orderBy("name", "asc")->get();
+        $CountryList = Country::get();
+
+        $cities = Cities::get();
+        $jobDescriptions = JobDescription::get();
+        return view('pages.position.editPosition', compact('position', 'countryList', 'clients', 'jobDescriptions', 'cities'));
+    }
+    public function positionSearch(Request $request)
+    {
+        $keyword = request('search');
+        $Position = Position::where('position_name', 'LIKE', "%$keyword%")->orderBy('id', 'DESC')->paginate(25);
+        return view('pages.position.PositionList', compact('Position'));
+    }
+
+    public function renderDescendants(User $node)
+    {
+        // $html = '<li>' . $node->name;
+        // if ($node->descendants->isNotEmpty()) {
+        //     $html .= '<ul>';
+        //     foreach ($node->descendants as $descendant) {
+        //         $html .= $this->renderDescendants($descendant);
+        //     }
+        //     $html .= '</ul>';
+        // }
+        // $html .= '</li>';
+        return $node;
+    }
+    public function getDescription($id)
+    {
+        $jobDescriptions = JobDescription::where('id', $id)->first();
+        $description = $jobDescriptions->description;
+        return response($description);
+    }
+
+    /**
+     * Show the form for creating a new resource.
+     *
+     * @return \Illuminate\Http\Response
+     */
+
+    public function create()
+    {
+        $currentUser = User::find(Auth::user()->id);
+        $childUsers = $currentUser->descendantIds();
+        if (in_array(Auth::user()->role, ['manager', 'assistant_manager', 'talent_acquisition'])) {
+            $getupperHierarchy = User::where('software_category', Auth::user()->software_category)->whereIn('role', ['business_head', 'general_manager'])->pluck('id')->toArray();
+            array_push($getupperHierarchy, 1);
+            $parentids = array_diff($currentUser->ascendantIds(), $getupperHierarchy);
+            $childUsers = array_merge($childUsers, $parentids);
+        }
+        array_unshift($childUsers, $currentUser->id);
+
+        $allotted_clients = ClientAllotment::whereIn('alloted_to', $childUsers)->pluck('client_id')->toArray();
+        $Clients = Client::where(function ($query) use ($childUsers, $allotted_clients) {
+            $query->whereIn('created_by', $childUsers)
+                ->orWhereIn('id', $allotted_clients);
+        })->where('is_active', 1)->where('software_category', Auth::user()->software_category)->orderBy("name", "asc")->get();
+        $CountryList = Country::get();
+        $cities = Cities::get();
+        $jobDescriptions = JobDescription::get();
+
+        return view('pages.position.addPosition', compact('CountryList', 'Clients', 'jobDescriptions', 'cities'));
+    }
+
+    public function store(Request $request)
+    {
+
+        $selectedPortals = $request->jobPortals;
+
+        $Position = new Position();
+        $Position->client_id = request('client_id');
+        $Position->jd_json = request('jd_json');
+        $Position->position_Name = request('position_name');
+        $Position->openings = request('openings');
+        $Position->job_description = request('job_description');
+        $Position->management_fee = request('management_fee');
+        $Position->flat_amount = request('flat_amount');
+        $Position->min_year_exp = request('min_year_exp');
+        $Position->max_year_exp = request('max_year_exp');
+        $Position->specification = request('specification');
+        $Position->salary_type = request('salary_type');
+        $Position->pay_type = request('pay_type');
+        $Position->min_salary = request('min_salary');
+        $Position->max_salary = request('max_salary');
+
+        $Position->job_type = request('job_type');
+        $Position->industry = request('industry');
+
+        $Position->gender = request('gender');
+        $Position->is_remote_work = request('is_remote_work') ?? 0;
+
+        $countries = Country::where('id', request('countries'))->value('name');
+        $states = State::where('id', request('states'))->value('name');
+        $city = Cities::where('id', request('city'))->value('name');
+
+        $Position->countries = $countries ?? 'Update country';
+        $Position->states = $states ?? 'Update State';
+        $Position->city = $city ?? 'Remote Job';
+
+        $Position->locations = $city ?? 'Remote Job';
+        $Position->job_address = $city ?? 'Remote Job';
+
+        $Position->postal_code = request('postal_code');
+        $skills = implode(',', $request->skill_set ?? 'No Skills Found');
+        $Position->skill_set = $skills;
+        $Position->edu_qualification = request('edu_qualification');
+        $Position->close_Date = Carbon::parse(request('close_date'))->format('Y-m-d');
+        $Position->contact_person_name = Auth::user()->name ?? '-';
+        $Position->person_email = Auth::user()->email ?? '-';
+        $Position->person_contact = Auth::user()->contact ?? '-';
+        $Position->software_category = Auth::user()->software_category ?? 'onrole';
+        $Position->created_by = Auth::user()->id;
+        $Position->save();
+
+        $Position->clientname = $Position->findClientGet->name ?? '-';
+        $Position->save();
+
+        $whiteforce = new PortalResponse();
+        $whiteforce->is_success = 1;
+        $whiteforce->portal = 'whiteforce';
+        $whiteforce->response = 'Job Posted Successfully In WhiteForce';
+        $whiteforce->job_id = $Position->id;
+        $whiteforce->save();
+
+        $happiest = new PortalResponse();
+        $happiest->is_success = 1;
+        $happiest->portal = 'happiest';
+        $happiest->response = 'Job Posted Successfully In Happiest Resume ';
+        $happiest->job_id = $Position->id;
+        $happiest->save();
+
+        $dispach_time = getDispatchTime();
+
+        if ($Position->save()) {
+            $job_id = $Position->id;
+            $job_posting = new JobPostingModel();
+            $job_posting->job_id = $Position->id;
+            $job_posting->save();
+
+            $TimesjobController = new TimesjobController();
+            $commoncontroller = new CommonController();
+            $reference_no = $Position->random_no; //from job_posted_tos
+
+            if (in_array('linkedin', $selectedPortals)) {
+                $linkedinArr = [
+                    'job_id' => $job_id,
+                    'reference_no' => $reference_no,
+                    'auth_id' => Auth::user()->id,
+                    'job_description' => request('job_description_linkedin'),
+                ];
+
+                //Job Dispatch
+                // return (new CommonController())->sendToLinkedin($linkedinArr['job_id']);
+                linkedinJob::dispatch($linkedinArr)->delay($dispach_time);
+            }
+            if (in_array('shine', $selectedPortals)) { //completed//
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'shine';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                $shine = new Shine();
+                $shine->job_id = $job_id;
+                // $shine->city_grouping_id = request('shine_cities_groups_id');
+                $shine->city_id = request('shine_cities_id');
+                $shine->city_id = implode(', ', $shine->city_id);
+                $shine->industry_id = request('shine_industries_id');
+                $shine->study_field_grouping_id = request('shine_study_field_grouping_id');
+                $shine->study_field_grouping_id = implode(', ', $shine->study_field_grouping_id);
+                $shine->study_id = request('shine_study_id');
+                $shine->study_id = implode(', ', $shine->study_id);
+                $shine->functional_area_id = request('shine_functional_areas_id');
+                $shine->functional_area_id = implode(', ', $shine->functional_area_id);
+                $shine->min_experience_id = $request->shine_min_experience_id;
+                $shine->max_experience_id = $request->shine_max_experience_id;
+                $shine->min_salary_id = $request->shine_min_salary_id;
+                $shine->max_salary_id = $request->shine_max_salary_id;
+                $shine->save();
+
+                //Job Dispatch
+                // return (new CommonController())->sendToShine($job_id);
+                // shineJob::dispatch($job_id);
+                shineJob::dispatch($job_id)->delay($dispach_time);
+                // shineJob::dispatch($job_id);
+            }
+            if (in_array('clickIndia', $selectedPortals)) {
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'clickindia';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                $job_to_click_india = new JobsToClickIndia();
+                $job_to_click_india->job_id = $job_id;
+                $job_to_click_india->job_category_id = request('click_india_job_category');
+                $job_to_click_india->city_id = request('click_india_city_id');
+                // $job_to_click_india->city_name = request('click_india_city_name');
+                $job_to_click_india->minimum_qualification = request('click_india_minimum_qualification');
+                $job_to_click_india->minimum_experience = request('click_india_minimum_experience');
+                // $job_to_click_india->required_candidate = request('click_india_required_candidate');
+                $job_to_click_india->working_days = json_encode(request('click_india_working_days'));
+                $job_to_click_india->hiring_process = request('click_india_hiring_process');
+                $job_to_click_india->save();
+
+                //Job Dispatch
+                // return (new CommonController())->sendToClickIndia($job_id,Auth::user()->id);
+                // return (new CommonController())->sendToClickIndia($job_id, Auth::user()->id);
+                clickIndiaJob::dispatch($job_id, Auth::user()->id)->delay($dispach_time);
+            }
+            if (in_array('monster', $selectedPortals)) { //done//
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'monster';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                $monster = new MonsterPostedJob();
+                $monster->job_id = $job_id;
+                $monster->industry_id = request('monster_industry_id');
+                $monster->category_function_id = request('monster_category_function_id');
+                $monster->category_role_id = request('category_role_id');
+                $monster->monster_education_level_id = request('monster_education_level_id');
+                $monster->monster_education_stream_id = request('monster_education_stream_id');
+                $monster->monster_location_id = request('monster_location');
+                $monster->save();
+
+                //Job Dispatch
+                // return (new CommonController())->sendToMonster($job_id);
+                monsterJob::dispatch($job_id)->delay($dispach_time);
+                // monsterJob::dispatch($job_id);
+            }
+            if (in_array('jobIsJob', $selectedPortals)) { //done//
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'jobisjob';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new CommonController())->sendToJobisjob($job_id);
+                jobisjob_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('careerJet', $selectedPortals)) { //done//
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'careerjet';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+                //Job Dispatch
+                // return (new CommonController())->sendToCareerjet($job_id);
+                careerjet_Job::dispatch($job_id)->delay($dispach_time);
+                // careerjet_Job::dispatch($job_id);
+            }
+            if (in_array('postJobFree', $selectedPortals)) {
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'postjobfree';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+                //Job Dispatch
+                // return (new CommonController())->sendToPostjobsfree($job_id);
+                // postJobFree_Job::dispatch($job_id);
+                postJobFree_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('jora', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'jora';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                $jora = new Jora();
+                $jora->job_id = $job_id;
+                $jora->industry_id = request('Jora_industry_id');
+                $jora->category_function_id = request('Jora_category_function_id');
+                $jora->education_level_id = request('Jora_education_level_id');
+                $jora->save();
+                // return (new CommonController())->sendToJora($job_id);
+                joraJob::dispatch($job_id)->delay($dispach_time);
+                // joraJob::dispatch($job_id);
+            }
+            if (in_array('naukri', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'noukri';
+                $job_posted_tos->user_id = Auth::user()->id;
+
+                $job_posted_tos->save();
+
+                $job_to_noukri = new jobstonoukri();
+                $job_to_noukri->jobs_id = $job_id;
+                $job_to_noukri->UG_Qualifications = request('UG_Qualifications');
+                $job_to_noukri->UG_Specializations = request('UG_Specializations');
+                $job_to_noukri->PG_Qualifications = request('PG_Qualifications');
+                $job_to_noukri->PG_Specializations = request('PG_Specializations');
+                $job_to_noukri->Functional_Area = request('Functional_Area');
+                $job_to_noukri->Functional_role = request('Functional_role');
+                $job_to_noukri->Industry_Mapping = request('Industry_Mapping');
+                $job_to_noukri->noukri_Country = request('noukri_Country');
+                $job_to_noukri->noukri_City = request('noukri_City');
+                $job_to_noukri->Minimum_Experience = request('Minimum_Experience');
+                $job_to_noukri->Maximum_Experience = request('Maximum_Experience');
+                $job_to_noukri->Minimum_Salary = request('Minimum_Salary');
+                $job_to_noukri->Maximum_Salary = request('Maximum_Salary');
+                $words = str_word_count(request('noukri_job_description'), 1);
+                $limitedText = implode(' ', array_slice($words, 0, 260));
+                //$job_to_noukri->noukri_job_description = request('noukri_job_description');
+
+                $job_to_noukri->noukri_job_description = $limitedText;
+                $job_to_noukri->naukri_job_type = request('naukri_job_type');
+                $job_to_noukri->save();
+                // return (new CommonController())->sendTonoukri($job_id);
+                naukriJob::dispatch($job_id)->delay($dispach_time);
+                // naukriJob::dispatch($job_id);
+            }
+            if (in_array('indeed', $selectedPortals)) {
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'indeed';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+                // return (new CommonController())->sendToIndeed($job_id);
+                indeedJob::dispatch($job_id)->delay($dispach_time);
+                // indeedJob::dispatch($job_id);
+            }
+            if (in_array('jooble', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'Jooble';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                $currency = request('Jooble_currency') ?? 'r';
+                // return (new CommonController())->sendToJooble($job_id, $currency);
+                joobleJob::dispatch($job_id, $currency)->delay($dispach_time);
+            }
+            if (in_array('timesjob', $selectedPortals)) {
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'timesjobs';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                $Jobs_to_timesjobs = new Jobs_to_timesjobs();
+                $Jobs_to_timesjobs->job_id = $job_id;
+                $Jobs_to_timesjobs->times_min_year_exp = request('times_minYearExp');
+                $Jobs_to_timesjobs->times_max_year_exp = request('times_maxYearExp');
+                $Jobs_to_timesjobs->times_location = json_encode(request('times_location'));
+                $Jobs_to_timesjobs->times_location_others = request('times_location_others');
+                $Jobs_to_timesjobs->times_currency = request('times_currency');
+                $Jobs_to_timesjobs->times_show_salary = request('times_show_salary');
+                $Jobs_to_timesjobs->times_min_salary_lakh = request('times_min_salary_lakh');
+                $Jobs_to_timesjobs->times_min_salary_thousand = request('times_min_salary_thousand');
+                $Jobs_to_timesjobs->times_max_salary_lakh = request('times_max_salary_lakh');
+                $Jobs_to_timesjobs->times_max_salary_thousand = request('times_max_salary_thousand');
+                $Jobs_to_timesjobs->times_industry = json_encode(request('times_industry'));
+                $Jobs_to_timesjobs->times_industry_others = request('times_industry_others');
+                $Jobs_to_timesjobs->times_farea = json_encode(request('times_farea'));
+                $Jobs_to_timesjobs->times_area_Of_Spec = json_encode(request('times_areaOfSpec'));
+                $Jobs_to_timesjobs->times_Fa_Roles = json_encode(request('times_FaRoles'));
+                $Jobs_to_timesjobs->times_farea_others = request('times_farea_others');
+                $Jobs_to_timesjobs->times_Graduation = request('times_Graduation');
+                $Jobs_to_timesjobs->times_Graduation_Course = json_encode(request('times_Graduation_Course'));
+                $Jobs_to_timesjobs->times_Graduation_Specialisation = request('times_Graduation_Specialisation');
+                $Jobs_to_timesjobs->times_post_Graduation = request('times_post_Graduation');
+                $Jobs_to_timesjobs->times_post_Graduation_Course = json_encode(request('times_post_Graduation_Course'));
+                $Jobs_to_timesjobs->times_post_Graduation_Specialisation = request('times_post_Graduation_Specialisation');
+                $description = request('times_job_description');
+                $times_job_description = str_replace(array(
+                    '\'',
+                    '"',
+                    ',',
+                    ';',
+                    '<',
+                    '>',
+                    '&',
+                    '●',
+                    ':',
+                    '-',
+                ), ' ', $description);
+                $Jobs_to_timesjobs->times_job_description = $times_job_description;
+                $Jobs_to_timesjobs->save();
+                // return (new TimesjobController())->sendTotimesjobs($job_id);
+                timesjob_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('facebook', $selectedPortals)) {
+
+                $Job_to_faecbook = new Job_to_facebooks();
+                $Job_to_faecbook->job_id = $job_id;
+                $Job_to_faecbook->save();
+
+                facebookJob::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('google', $selectedPortals)) {
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'google';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                $Jobs_to_google = new Jobs_to_google();
+                $Jobs_to_google->job_id = $job_id;
+                $Jobs_to_google->employment_type = request('employment_type');
+                $Jobs_to_google->save();
+
+                $api_hit = file_get_contents("https://happiestresume.com/google_final/index.php?jobId=$job_id");
+
+                if ($api_hit == 200) {
+                    $response = new Portalresponse();
+                    $response->portal = 'google';
+                    $response->response = 'Job Posted In Google Portal';
+                    $response->job_id = $job_id;
+                    $response->is_success = 1;
+                    $response->save();
+                }
+
+                $api_hit = file_get_contents("https://white-force.com/plus/google_final/index.php?jobId=$job_id");
+                if ($api_hit == 200) {
+                    $response = new Portalresponse();
+                    $response->portal = 'whiteforce-google';
+                    $response->response = 'Job Posted In Google Portal';
+                    $response->job_id = $job_id;
+                    $response->is_success = 1;
+                    $response->save();
+                }
+            }
+            if (in_array('whatJobs', $selectedPortals)) {
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'whatsjob';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                whatsJob::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('drJob', $selectedPortals)) {
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'drjobs';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new CommonController())->sendtodrjobs($job_id);
+                drJob_job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('adzuna_india', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'adzuna';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new CommonController())->sendtoadzuna($job_id);
+                adzunaIndia_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('linkedinATS', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'linkedin_paid';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                // return (new CommonController())->LinkedinAts($job_id);
+                linkedinAts_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('jobsora', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'jobsora';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new NewJobPostingController())->sendTojobsora($job_id);
+                jobsoraJob::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('learn4good', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'learn4good';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new NewJobPostingController())->sendTojobsora($job_id);
+                learn4good::dispatch($job_id)->delay($dispach_time);
+            }
+            // if (in_array('jobgrin', $selectedPortals)) {
+            //     $job_posted_tos = new JobPostedTo();
+            //     $job_posted_tos->job_id = $job_id;
+            //     $job_posted_tos->reference_no = $reference_no;
+            //     $job_posted_tos->publish_to = 'jobgrin';
+            //     $job_posted_tos->user_id = Auth::user()->id;
+            //     $job_posted_tos->save();
+
+            //     //Job Dispatch
+            //     // return (new NewJobPostingController())->sendTojobsora($job_id);
+            //     jobgrinJob::dispatch($job_id)->delay($dispach_time);
+            // }
+            if (in_array('careerbliss', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'careerbliss';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new NewJobPostingController())->sendTojobsora($job_id);
+                carrierblissJob::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('theindiajobs', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'theindiajobs';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new NewJobPostingController())->sendTojobsora($job_id);
+                theIndiaJob::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('jobrapido', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'jobrapido';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new NewJobPostingController())->sendTojobsora($job_id);
+                jobrapidoJob::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('jobisite', $selectedPortals)) { //done//
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'jobisite';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+                //Job Dispatch
+
+                jobisite_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('talent', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'talent';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new NewJobPostingController())->sendTojobsora($job_id);
+                talentJob::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('econjobs', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'econjobs';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new NewJobPostingController())->sendTojobsora($job_id);
+                econ_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('carijobs', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'carijobs';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new NewJobPostingController())->sendTojobsora($job_id);
+                cari_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('bebee', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'bebee';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new NewJobPostingController())->sendTojobsora($job_id);
+                bebee_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('jobinventory', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'jobinventory';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                //Job Dispatch
+                // return (new NewJobPostingController())->sendTojobsora($job_id);
+                jobinventory_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('easyhire', $selectedPortals)) {
+                easyhire_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('jazzhr', $selectedPortals)) {
+                jazzhr_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('jobvertise', $selectedPortals)) {
+                jobvertise_national_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('sercanto', $selectedPortals)) {
+                sercanto_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('jobgrin', $selectedPortals)) {
+
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'jobgrin';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                $jobgrin = new JobGrin();
+                $jobgrin->job_id = $Position->id;
+                $jobgrin->employer = $Position->findClientGet->name ?? 'white force';
+                $jobgrin->jobtitle = $request->position_name ?? '-';
+                $jobgrin->job_description = $request->job_description;
+                $jobgrin->city = $city;
+                $jobgrin->country = $countries;
+                $jobgrin->state = $states ?? null;
+                $jobgrin->joburl = "https://happiestresume.com/job-description/{$Position->id}";
+                $jobgrin->category = request('industry');
+                $jobgrin->job_type = $request->job_type;
+                $jobgrin->dateposted = Carbon::now()->format('Y-m-d');
+                $jobgrin->education = request('edu_qualification');
+                $jobgrin->skills = $skills;
+                $jobgrin->auth_id = Auth::id() ?? 1;
+                $jobgrin->save();
+
+                jobgrinJob::dispatch($job_id)->delay($dispach_time);
+            }
+
+            //------------------international portal------------
+
+            if (in_array('job_vertise_inter', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'job_vertise';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+                // return (new CommonController())->sendTojobvertise($job_id);
+                jobvertise_job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('my_job_helper_inter', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'my_job_helper';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+                // return (new CommonController())->sendtohelper($job_id);
+                myJobHelper_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('cv_libaray_inter', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'CvLibrary';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                cvLibrary_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('adzuna_inter', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'adzunausa';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                adzunaUSA_job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('whatjobs_inter', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'whatsjobusa';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                whatsUSA_job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('ziprecruiter_inter', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'ziprecruiter';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                $ziprecruiter_jobs = new Ziprecruiter();
+                $ziprecruiter_jobs->job_id = $job_id;
+                $ziprecruiter_jobs->experience = request('experience');
+                $ziprecruiter_jobs->education = request('education');
+                $ziprecruiter_jobs->pay_type = request('pay_type');
+                $ziprecruiter_jobs->save();
+
+                // return (new CommonController())->sendToziprecruiter($job_id);
+                ziprecruiter_USA_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('times_ascent_inter', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'timesascent';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                timesAscent_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('tanqeeb_inter', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'tanqeeb';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                tanqeeb_UAE_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('reed', $selectedPortals)) {
+                $reedInfo = [
+                    "job_id" => $job_id,
+                    "reed_job_type" => $request->reed_job_type,
+                    "reed_working_hour" => $request->reed_working_hour,
+                    "reed_currency_type" => $request->reed_currency_type,
+                    "reed_salary_type" => $request->reed_salary_type,
+                ];
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'reed';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+                // return (new NewJobPostingController())->sendToReed($reedInfo);
+                reedJob::dispatch($reedInfo)->delay($dispach_time);
+            }
+            if (in_array('eluta', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'eluta';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                eluta_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('jobswype', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'jobswype';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                jobswype_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('workcircle', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'workcircle';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                workcircle_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('juju', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'juju';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                juju_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            if (in_array('builtin', $selectedPortals)) {
+
+                builtin_Job::dispatch($job_id)->delay($dispach_time);
+            }
+            // if (in_array('canada_jobs', $selectedPortals)) {
+            //     $job_posted_tos = new JobPostedTo();
+            //     $job_posted_tos->job_id = $job_id;
+            //     $job_posted_tos->reference_no = $reference_no;
+            //     $job_posted_tos->publish_to = 'canada_job';
+            //     $job_posted_tos->user_id = Auth::user()->id;
+            //     $job_posted_tos->save();
+
+            //     $canadaJob = new CanadaJob();
+            //     $canadaJob->job_id = $Position->id;
+            //     $canadaJob->employer = $Position->findClientGet->name ?? 'white force';
+            //     $canadaJob->jobtitle = $request->position_name ?? '-';
+            //     $canadaJob->job_description = $request->job_description;
+            //     $canadaJob->city = $city;
+            //     $canadaJob->country = $countries;
+            //     $canadaJob->state = $states ?? null;
+            //     $canadaJob->joburl = "https://happiestresume.com/job-description/{$Position->id}";
+            //     $canadaJob->category = request('industry');
+            //     $canadaJob->job_type = $request->job_type;
+            //     $canadaJob->dateposted = Carbon::now()->format('Y-m-d');
+            //     $canadaJob->education = request('edu_qualification');
+            //     $canadaJob->skills = $skills;
+            //     $canadaJob->auth_id = Auth::id() ?? 1;
+            //     $canadaJob->save();
+            //     Canada_job::dispatch($job_id)->delay($dispach_time);
+            // }
+            if (in_array('canada_jobs', $selectedPortals)) {
+                $job_posted_tos = new JobPostedTo();
+                $job_posted_tos->job_id = $job_id;
+                $job_posted_tos->reference_no = $reference_no;
+                $job_posted_tos->publish_to = 'canada_job';
+                $job_posted_tos->user_id = Auth::user()->id;
+                $job_posted_tos->save();
+
+                $canadaJob = new CanadaJob();
+                $canadaJob->job_id = $Position->id;
+                $canadaJob->employer = $Position->findClientGet->name ?? 'white force';
+                $canadaJob->jobtitle = $request->position_name ?? '-';
+                $canadaJob->job_description = $request->job_description;
+                $canadaJob->city = $city;
+                $canadaJob->country = $countries;
+                $canadaJob->state = $states ?? null;
+                $canadaJob->joburl = "https://happiestresume.com/job-description/{$Position->id}";
+                $canadaJob->category = request('industry');
+                $canadaJob->job_type = $request->job_type;
+                $canadaJob->dateposted = Carbon::now()->format('Y-m-d');
+                $canadaJob->education = request('edu_qualification');
+                $canadaJob->skills = $skills;
+                $canadaJob->auth_id = Auth::id() ?? 1;
+                $canadaJob->save();
+                Canada_job::dispatch($job_id)->delay($dispach_time);
+            }
+        }
+        Cache::forget('position_list_cache_' . Auth::user()->id);
+        return back()->with('success', 'Position Added Successfully.');
+    }
+
+    /**
+     * Display the specified resource.
+     *
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function show($id)
+    {
+        $Position = Position::find($id);
+        $Position->is_active = 0;
+        $Position->save();
+        return redirect('position');
+    }
+
+    /**
+     * Show the form for editing the specified resource.
+     *
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function edit(Position $position)
+    {
+        // return $position;
+        // $id = $position->id;
+        // return $position;
+        $Clients = Client::where(['is_active' => 1, 'software_category' => Auth::user()->software_category])->get();
+        $CountryList = Country::get();
+        $cities = Cities::get();
+        $jobDescriptions = JobDescription::get();
+        // return $cities;
+        return view('pages.position.editPosition', compact('CountryList', 'Clients', 'jobDescriptions', 'cities', 'position'));
+    }
+
+    /**
+     * Update the specified resource in storage.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function update(Request $request, Position $position)
+    {
+
+        $selectedPortals = $request->jobPortals;
+
+        $Position = Position::find($position->id);
+
+        $Position->jd_json = $request->jd_json;
+        $Position->client_id = $request->client_id;
+        $Position->position_name = $request->position_name;
+        $Position->management_fee = $request->management_fee;
+        $Position->flat_amount = $request->flat_amount;
+        $Position->locations = $request->locations;
+        $Position->close_date = $request->close_date;
+        $Position->openings = $request->openings;
+        $Position->is_remote_work = $request->is_remote_work;
+        $Position->postal_code = $request->postal_code;
+        $Position->skill_set = $request->skill_set;
+        $Position->locations = $request->localtion;
+        $Position->job_description = $request->job_description;
+        $Position->specification = $request->specification;
+        $Position->salary_type = $request->salary_type;
+        $Position->pay_type = $request->pay_type;
+        $Position->min_salary = $request->min_salary;
+        $Position->max_salary = $request->max_salary;
+        $Position->job_type = $request->job_type;
+        $Position->min_year_exp = $request->min_year_exp;
+        $Position->max_year_exp = $request->max_year_exp;
+        $Position->edu_qualification = $request->edu_qualification;
+        $Position->industry = $request->industry;
+        $Position->job_address = $request->job_address;
+        $Position->gender = $request->gender;
+        $Position->is_local = $request->is_local;
+        $Position->status = 'active';
+        $Position->software_category = (Auth::user()->software_category ?? 'onrole');
+
+        $countries = Country::where('id', request('countries'))->value('name');
+        $states = State::where('id', request('states'))->value('name');
+        $city = Cities::where('id', request('city'))->value('name');
+
+        $Position->countries = $countries ?? "Update Country";
+        $Position->states = $states ?? "Update State";
+        $Position->city = $city ?? "Remote Job";
+        $Position->job_address = $city ?? "Remote Job";
+        $Position->locations = $city ?? "Remote Job";
+        $Position->is_active = 1;
+        $Position->update();
+
+        $Position->clientname = $Position->findClientGet->name ?? '-';
+        $Position->update();
+
+        $check_job_posting = JobPostingModel::where('job_id', $Position->id)->first();
+        if ($check_job_posting == "") {
+            $job_posting = new JobPostingModel();
+            $job_posting->job_id = $Position->id;
+            $job_posting->save();
+        }
+
+        $dispach_time = getDispatchTime();
+
+        if ($Position->save()) {
+            $job_id = $Position->id;
+
+            $job_posting = new JobPostingModel();
+            $job_posting->job_id = $Position->id;
+            $job_posting->save();
+
+            $TimesjobController = new TimesjobController();
+            $commoncontroller = new CommonController();
+            $reference_no = $Position->random_no;
+            if ($selectedPortals > 0) {
+
+                if (in_array('linkedin', $selectedPortals)) {
+                    $linkedinArr = [
+                        'job_id' => $job_id,
+                        'reference_no' => $reference_no,
+                        'auth_id' => Auth::user()->id,
+                        'job_description' => request('job_description_linkedin'),
+                    ];
+
+                    //Job Dispatch
+                    // return (new CommonController())->sendToLinkedin($linkedinArr['job_id']);
+                    linkedinJob::dispatch($linkedinArr)->delay($dispach_time);
+                }
+                if (in_array('shine', $selectedPortals)) {
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'shine';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    $shine = Shine::find($job_id);
+                    $shine->job_id = $job_id;
+                    $shine->city_grouping_id = request('shine_cities_groups_id');
+                    $shine->city_id = json_encode(request('shine_cities_id'));
+                    $shine->industry_id = request('shine_industries_id');
+                    $shine->study_field_grouping_id = json_encode(request('shine_study_field_grouping_id'));
+                    $shine->study_id = json_encode(request('shine_study_id'));
+                    $shine->functional_area_id = json_encode(request('shine_functional_areas_id'));
+                    $shine->min_experience_id = $request->shine_min_experience_id;
+                    $shine->max_experience_id = $request->shine_max_experience_id;
+                    $shine->min_salary_id = $request->shine_min_salary_id;
+                    $shine->max_salary_id = $request->shine_max_salary_id;
+                    $shine->save();
+
+                    //Job Dispatch
+                    shineJob::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('clickIndia', $selectedPortals)) {
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'clickindia';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    $job_to_click_india = JobsToClickIndia::find($job_id);
+                    $job_to_click_india->job_id = $job_id;
+                    $job_to_click_india->job_category_id = request('click_india_job_category');
+                    $job_to_click_india->city_id = request('click_india_city_id');
+                    $job_to_click_india->city_name = request('click_india_city_name');
+                    $job_to_click_india->minimum_qualification = request('click_india_minimum_qualification');
+                    $job_to_click_india->minimum_experience = request('click_india_minimum_experience');
+                    // $job_to_click_india->required_candidate = request('click_india_required_candidate');
+                    $job_to_click_india->working_days = json_encode(request('click_india_working_days'));
+                    $job_to_click_india->hiring_process = request('click_india_hiring_process');
+                    $job_to_click_india->save();
+
+                    //Job Dispatch
+
+                    clickIndiaJob::dispatch($job_id, Auth::user()->id)->delay($dispach_time);
+                }
+                if (in_array('monster', $selectedPortals)) {
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'monster';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    $monster = MonsterPostedJob::find($job_id);
+                    $monster->job_id = $job_id;
+                    $monster->industry_id = request('monster_industry_id');
+                    $monster->category_function_id = request('category_function_id');
+                    $monster->category_role_id = request('category_role_id');
+                    $monster->monster_education_level_id = request('monster_education_level_id');
+                    $monster->monster_education_stream_id = request('monster_education_stream_id');
+                    $monster->monster_location_id = request('monster_location');
+                    $monster->save();
+
+                    //Job Dispatch
+                    monsterJob::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('jobIsJob', $selectedPortals)) {
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'jobisjob';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    jobisjob_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('careerJet', $selectedPortals)) {
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'careerjet';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+                    //Job Dispatch
+                    careerjet_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('postJobFree', $selectedPortals)) {
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'postjobfree';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+                    //Job Dispatch
+                    postJobFree_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('jora', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'jora';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    $jora = new Jora();
+                    $jora->job_id = $job_id;
+                    $jora->industry_id = request('Jora_industry_id');
+                    $jora->category_function_id = request('Jora_category_function_id');
+                    $jora->education_level_id = request('Jora_education_level_id');
+                    $jora->save();
+
+                    joraJob::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('naukri', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'noukri';
+                    $job_posted_tos->user_id = Auth::user()->id;
+
+                    $job_posted_tos->save();
+
+                    $job_to_noukri = jobstonoukri::find($job_id);
+                    $job_to_noukri->jobs_id = $job_id;
+                    $job_to_noukri->UG_Qualifications = request('UG_Qualifications');
+                    $job_to_noukri->UG_Specializations = request('UG_Specializations');
+                    $job_to_noukri->PG_Qualifications = request('PG_Qualifications');
+                    $job_to_noukri->PG_Specializations = request('PG_Specializations');
+                    $job_to_noukri->Functional_Area = request('Functional_Area');
+                    $job_to_noukri->Functional_role = request('Functional_role');
+                    $job_to_noukri->Industry_Mapping = request('Industry_Mapping');
+                    $job_to_noukri->noukri_Country = request('noukri_Country');
+                    $job_to_noukri->noukri_City = request('noukri_City');
+                    $job_to_noukri->Minimum_Experience = request('Minimum_Experience');
+                    $job_to_noukri->Maximum_Experience = request('Maximum_Experience');
+                    $job_to_noukri->Minimum_Salary = request('Minimum_Salary');
+                    $job_to_noukri->Maximum_Salary = request('Maximum_Salary');
+                    $job_to_noukri->noukri_job_description = request('noukri_job_description');
+                    $job_to_noukri->naukri_job_type = request('naukri_job_type');
+                    $job_to_noukri->save();
+
+                    naukriJob::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('indeed', $selectedPortals)) {
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'indeed';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    indeedJob::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('jooble', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'Jooble';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    $currency = request('Jooble_currency') ?? 'r';
+
+                    joobleJob::dispatch($job_id, $currency)->delay($dispach_time);
+                }
+                if (in_array('timesjob', $selectedPortals)) {
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'timesjobs';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    $Jobs_to_timesjobs = Jobs_to_timesjobs::find($job_id);
+                    $Jobs_to_timesjobs->job_id = $job_id;
+                    $Jobs_to_timesjobs->times_min_year_exp = request('times_minYearExp');
+                    $Jobs_to_timesjobs->times_max_year_exp = request('times_maxYearExp');
+                    $Jobs_to_timesjobs->times_location = json_encode(request('times_location'));
+                    $Jobs_to_timesjobs->times_location_others = request('times_location_others');
+                    $Jobs_to_timesjobs->times_currency = request('times_currency');
+                    $Jobs_to_timesjobs->times_show_salary = request('times_show_salary');
+                    $Jobs_to_timesjobs->times_min_salary_lakh = request('times_min_salary_lakh');
+                    $Jobs_to_timesjobs->times_min_salary_thousand = request('times_min_salary_thousand');
+                    $Jobs_to_timesjobs->times_max_salary_lakh = request('times_max_salary_lakh');
+                    $Jobs_to_timesjobs->times_max_salary_thousand = request('times_max_salary_thousand');
+                    $Jobs_to_timesjobs->times_industry = json_encode(request('times_industry'));
+                    $Jobs_to_timesjobs->times_industry_others = request('times_industry_others');
+                    $Jobs_to_timesjobs->times_farea = json_encode(request('times_farea'));
+                    $Jobs_to_timesjobs->times_area_Of_Spec = json_encode(request('times_areaOfSpec'));
+                    $Jobs_to_timesjobs->times_Fa_Roles = json_encode(request('times_FaRoles'));
+                    $Jobs_to_timesjobs->times_farea_others = request('times_farea_others');
+                    $Jobs_to_timesjobs->times_Graduation = request('times_Graduation');
+                    $Jobs_to_timesjobs->times_Graduation_Course = json_encode(request('times_Graduation_Course'));
+                    $Jobs_to_timesjobs->times_Graduation_Specialisation = request('times_Graduation_Specialisation');
+                    $Jobs_to_timesjobs->times_post_Graduation = request('times_post_Graduation');
+                    $Jobs_to_timesjobs->times_post_Graduation_Course = json_encode(request('times_post_Graduation_Course'));
+                    $Jobs_to_timesjobs->times_post_Graduation_Specialisation = request('times_post_Graduation_Specialisation');
+                    $description = request('times_job_description');
+                    $times_job_description = str_replace(array(
+                        '\'',
+                        '"',
+                        ',',
+                        ';',
+                        '<',
+                        '>',
+                        '&',
+                        '●',
+                        ':',
+                        '-',
+                    ), ' ', $description);
+                    $Jobs_to_timesjobs->times_job_description = $times_job_description;
+                    $Jobs_to_timesjobs->save();
+
+                    timesjob_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('facebook', $selectedPortals)) {
+
+                    $Job_to_faecbook = new Job_to_facebooks();
+                    $Job_to_faecbook->job_id = $job_id;
+                    $Job_to_faecbook->save();
+
+                    facebookJob::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('google', $selectedPortals)) {
+
+                    // $job_posted_tos = new JobPostedTo();
+                    // $job_posted_tos->job_id = $job_id;
+                    // $job_posted_tos->reference_no = $reference_no;
+                    // $job_posted_tos->publish_to = 'google';
+                    // $job_posted_tos->user_id = Auth::user()->id;
+                    // $job_posted_tos->save();
+
+                    // $Jobs_to_google = new Jobs_to_google();
+                    // $Jobs_to_google->job_id = $job_id;
+                    // $Jobs_to_google->employment_type = request('employment_type');
+                    // $Jobs_to_google->save();
+
+                    // //Job Dispatch
+                    // google_Job::dispatch($job_id)->delay($dispach_time);
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'google';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    $Jobs_to_google = new Jobs_to_google();
+                    $Jobs_to_google->job_id = $job_id;
+                    $Jobs_to_google->employment_type = request('employment_type');
+                    $Jobs_to_google->save();
+
+                    $api_hit = file_get_contents("https://happiestresume.com/google_final/index.php?jobId=$job_id");
+
+                    if ($api_hit == 200) {
+                        $response = new Portalresponse();
+                        $response->portal = 'google';
+                        $response->response = 'Job Posted In Google Portal';
+                        $response->job_id = $job_id;
+                        $response->is_success = 1;
+                        $response->save();
+                    }
+
+                    $api_hit = file_get_contents("https://white-force.com/plus/google_final/index.php?jobId=$job_id");
+                    if ($api_hit == 200) {
+                        $response = new Portalresponse();
+                        $response->portal = 'whiteforce-google';
+                        $response->response = 'Job Posted In Google Portal';
+                        $response->job_id = $job_id;
+                        $response->is_success = 1;
+                        $response->save();
+                    }
+                }
+                if (in_array('whatJobs', $selectedPortals)) {
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'whatsjob';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    whatsJob::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('drJob', $selectedPortals)) {
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'drjobs';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    drJob_job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('adzuna_india', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'adzuna';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    adzunaIndia_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('linkedinATS', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'linkedin_paid';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    linkedinAts_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('jobsora', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'jobsora';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+                    //Job Dispatch
+                    // return (new NewJobPostingController())->sendTojobsora($job_id);
+                    jobsoraJob::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('learn4good', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'learn4good';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    // return (new NewJobPostingController())->sendTojobsora($job_id);
+                    learn4good::dispatch($job_id)->delay($dispach_time);
+                }
+                // if (in_array('jobgrin', $selectedPortals)) {
+                //     $job_posted_tos = new JobPostedTo();
+                //     $job_posted_tos->job_id = $job_id;
+                //     $job_posted_tos->reference_no = $reference_no;
+                //     $job_posted_tos->publish_to = 'jobgrin';
+                //     $job_posted_tos->user_id = Auth::user()->id;
+                //     $job_posted_tos->save();
+
+                //     //Job Dispatch
+                //     // return (new NewJobPostingController())->sendTojobsora($job_id);
+                //     jobgrinJob::dispatch($job_id)->delay($dispach_time);
+                // }
+                if (in_array('careerbliss', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'careerbliss';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    // return (new NewJobPostingController())->sendTojobsora($job_id);
+                    carrierblissJob::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('theindiajobs', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'theindiajobs';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    // return (new NewJobPostingController())->sendTojobsora($job_id);
+                    theIndiaJob::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('jobisite', $selectedPortals)) { //done//
+
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'jobisite';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+                    //Job Dispatch
+
+                    jobisite_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('jobrapido', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'jobrapido';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    // return (new NewJobPostingController())->sendTojobsora($job_id);
+                    jobrapidoJob::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('econjobs', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'econjobs';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    // return (new NewJobPostingController())->sendTojobsora($job_id);
+                    econ_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('carijobs', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'carijobs';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    // return (new NewJobPostingController())->sendTojobsora($job_id);
+                    cari_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('bebee', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'bebee';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    // return (new NewJobPostingController())->sendTojobsora($job_id);
+                    bebee_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('jobinventory', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'jobinventory';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    //Job Dispatch
+                    // return (new NewJobPostingController())->sendTojobsora($job_id);
+                    jobinventory_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('easyhire', $selectedPortals)) {
+                    // return (new NewJobPostingController())->sendToEasyHireJob($job_id);
+                    easyhire_Job::dispatch($job_id)->delay($dispach_time);
+                    // easyhire_Job::dispatch($job_id);
+                }
+                if (in_array('jazzhr', $selectedPortals)) {
+                    // return (new NewJobPostingController())->sendToJazzHrJob($job_id);
+                    jazzhr_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('jobvertise', $selectedPortals)) {
+                    // return (new NewJobPostingController())->sendToJobvertiseNationalJob($job_id);
+                    jobvertise_national_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('sercanto', $selectedPortals)) {
+                    // return (new NewJobPostingController())->sendToSercantoJob($job_id);
+                    sercanto_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('jobgrin', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'jobgrin';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    $jobgrin = new JobGrin();
+                    $jobgrin->job_id = $Position->id;
+                    $jobgrin->employer = $Position->findClientGet->name ?? 'white force';
+                    $jobgrin->jobtitle = $request->position_name ?? '-';
+                    $jobgrin->job_description = $request->job_description;
+                    $jobgrin->city = $city;
+                    $jobgrin->country = $countries;
+                    $jobgrin->state = $states ?? null;
+                    $jobgrin->joburl = "https://happiestresume.com/job-description/{$Position->id}";
+                    $jobgrin->category = request('industry');
+                    $jobgrin->job_type = $request->job_type;
+                    $jobgrin->dateposted = Carbon::now()->format('Y-m-d');
+                    $jobgrin->education = request('edu_qualification');
+                    $jobgrin->skills = implode(',', $request->skill_set ?? 'No Skills Found');
+                    $jobgrin->auth_id = Auth::user()->id ?? 1;
+                    $jobgrin->save();
+
+                    //Job Dispatch
+                    // return (new NewJobPostingController())->sendTojobsora($job_id);
+                    jobgrinJob::dispatch($job_id)->delay($dispach_time);
+                }
+                //-----------international portal------------
+                if (in_array('job_vertise_inter', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'job_vertise';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    jobvertise_job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('my_job_helper_inter', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'my_job_helper';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    myJobHelper_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('cv_libaray_inter', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'CvLibrary';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    cvLibrary_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('adzuna_inter', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'adzunausa';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    adzunaUSA_job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('whatjobs_inter', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'whatsjobusa';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    whatsUSA_job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('ziprecruiter_inter', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'ziprecruiter';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    $ziprecruiter_jobs = new Ziprecruiter();
+                    $ziprecruiter_jobs->job_id = $job_id;
+                    $ziprecruiter_jobs->experience = request('experience');
+                    $ziprecruiter_jobs->education = request('education');
+                    $ziprecruiter_jobs->pay_type = request('pay_type');
+                    $ziprecruiter_jobs->save();
+
+                    ziprecruiter_USA_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('times_ascent_inter', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'timesascent';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    timesAscent_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('tanqeeb_inter', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'tanqeeb';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    tanqeeb_UAE_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('reed', $selectedPortals)) {
+                    $reedInfo = [
+                        "job_id" => $job_id,
+                        "reed_job_type" => $request->reed_job_type,
+                        "reed_working_hour" => $request->reed_working_hour,
+                        "reed_currency_type" => $request->reed_currency_type,
+                        "reed_salary_type" => $request->reed_salary_type,
+                    ];
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'reed';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+                    // return (new NewJobPostingController())->sendToReed($reedInfo);
+                    reedJob::dispatch($reedInfo)->delay($dispach_time);
+                }
+                if (in_array('eluta', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'eluta';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    eluta_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('jobswype', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'jobswype';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    jobswype_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('workcircle', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'workcircle';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    workcircle_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('juju', $selectedPortals)) {
+                    $job_posted_tos = new JobPostedTo();
+                    $job_posted_tos->job_id = $job_id;
+                    $job_posted_tos->reference_no = $reference_no;
+                    $job_posted_tos->publish_to = 'juju';
+                    $job_posted_tos->user_id = Auth::user()->id;
+                    $job_posted_tos->save();
+
+                    juju_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('builtin', $selectedPortals)) {
+
+                    builtin_Job::dispatch($job_id)->delay($dispach_time);
+                }
+                if (in_array('canada_jobs', $selectedPortals)) {
+                    $canadaJob = new CanadaJob();
+                    $canadaJob->job_id = $Position->id;
+                    $canadaJob->employer = $Position->findClientGet->name ?? 'white force';
+                    $canadaJob->jobtitle = $request->position_name ?? '-';
+                    $canadaJob->job_description = $request->job_description;
+                    $canadaJob->city = $city;
+                    $canadaJob->country = $countries;
+                    $canadaJob->state = $states ?? null;
+                    $canadaJob->joburl = "https://happiestresume.com/job-description/{$Position->id}";
+                    $canadaJob->category = request('industry');
+                    $canadaJob->job_type = $request->job_type;
+                    $canadaJob->dateposted = Carbon::now()->format('Y-m-d');
+                    $canadaJob->education = request('edu_qualification');
+                    $canadaJob->skills = implode(',', $request->skill_set ?? 'No Skills Found');
+                    $canadaJob->auth_id = Auth::user()->id ?? 1;
+                    $canadaJob->save();
+                    Canada_job::dispatch($job_id)->delay($dispach_time);
+                }
+            }
+        }
+        Cache::forget('position_list_cache_' . Auth::user()->id);
+        return redirect('position')->with('success', 'Position Updated Successfully.');
+    }
+
+    /**
+     * Remove the specified resource from storage.
+     *
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function destroy($id)
+    {
+        $position = Position::where('id', $id)->firstorfail()->delete();
+        Cache::forget('position_list_cache_' . Auth::user()->id);
+        return back()->with('success', 'Position Deleted Successfully.');
+    }
+
+    public function pipelineBird($id)
+    {
+        $positionId = $id;
+        $candidateList = "";
+        $candidateList = Candidate::where('created_by', Auth::user()->id)->get();
+        $stages = Stage::where('positionId', $positionId)->get();
+        return view('pages.position.pipeline_bird', compact('positionId', 'stages', 'candidateList'));
+    }
+
+    public function addtoipeline(Request $request)
+    {
+        $CandList = $request->addtopipeline;
+        foreach ($CandList as $candidates) {
+            $Pipeline = Pipeline::where('candidate_id', $candidates)->count();
+            if ($Pipeline == '0') {
+                $stage = new Stage();
+                $stage->positionId = $request->positionId;
+                $stage->stageName = "Sourcing";
+                $stage->save();
+                $pipeline = new Pipeline();
+                $pipeline->candidate_id = $candidates;
+                $pipeline->position_id = $request->positionId;
+                $pipeline->status = "Sourcing";
+                $pipeline->stage_id = $stage->id;
+                $pipeline->created_by = Auth::user()->id;
+                $pipeline->save();
+                $candidate = Candidate::where('id', $candidates)->update(['stageId' => $stage->id, 'positionId' => $request->positionId]);
+                Session::flash('success', 'Candidate Added in Pipeline.');
+            } else {
+                Session::flash('success', 'Candidate Already Exist in Pipeline.');
+            }
+        }
+        return redirect('position')->with('msg', 'send');
+    }
+
+    public function positionhold($positionId)
+    {
+
+        $Position = Position::find($positionId);
+        if ($Position->is_hold == 0) {
+            $Position->is_hold = 1;
+            $Position->update();
+        }
+        Cache::forget('position_list_cache_' . Auth::user()->id);
+        return redirect()->back()->with('success', 'Position has been hold Successfully');
+    }
+    public function positionunhold($positionId)
+    {
+        // return $positionId;
+        $Position = Position::find($positionId);
+        // return $Position->is_hold;
+        if ($Position->is_hold == 1) {
+            $Position->is_hold = 0;
+            $Position->update();
+            // return $Position;
+        }
+        Cache::forget('position_list_cache_' . Auth::user()->id);
+        return redirect()->back()->with('success', 'Position has been Opened Successfully');
+    }
+
+    public function positionclose($positionId)
+    {
+        $Position = Position::find($positionId);
+        $Position->is_close = 1;
+        $Position->update();
+        // return $Position;
+        Cache::forget('position_list_cache_' . Auth::user()->id);
+        return redirect()->back()->with('success', 'Position has been Closed Successfully');
+    }
+    public function positionopen($positionId)
+    {
+        $Position = Position::find($positionId);
+        if ($Position->is_close == 1) {
+            $Position->is_close = 0;
+            $Position->update();
+        }
+        Cache::forget('position_list_cache_' . Auth::user()->id);
+        return redirect()->back()->with('success', 'Position has been Opened Successfully');
+    }
+
+    public function stagechange($id, $stage)
+    {
+        $stage = Stage::find($id);
+        $stage->stageName = "telephonic";
+        $stage->update();
+        return redirect()->back()->with('success', 'stage is change Successfully');
+    }
+    public function appliedCandidate($positionId)
+    {
+        $stageId = Stage::where('positionId', $positionId)->pluck('id');
+        $appliedCandidate = Candidate::whereIn('stageId', $stageId)->get();
+        return view('pages.candidate.positionCandidate', compact('appliedCandidate'));
+    }
+    public function sharePosition($positionId)
+    {
+        $sharePositionTo = User::where('is_active', '1')->get();
+        return view('pages.position.sharePosition', compact('sharePositionTo', 'positionId'));
+    }
+    public function sharePositionTo(Request $request)
+    {
+        $sharePosition = new Shareposition();
+        $sharePosition->positionId = $request->positionId;
+        $sharePosition->shareToId = json_encode(request('shareposition'));
+        $sharePosition->save();
+        Cache::forget('position_list_cache_' . Auth::user()->id);
+        return redirect()->back()->with('success', 'stage is change Successfully');
+    }
+
+    public function changestage(Request $request)
+    {
+        $stage = Stage::find($request->id);
+        $stage->stageName = $request->stageName;
+        $stage->update();
+        return redirect()->back()->with('success', 'stage is change Successfully');
+    }
+
+    public function jobPostingReports(Request $request)
+    {
+        $currentUser = User::find(Auth::user()->id);
+        $childUsers = $currentUser->descendantIds();
+        array_unshift($childUsers, $currentUser->id);
+        $users = User::whereIn('id', $childUsers)->get();
+        $job_platforms = Portalresponse::select('portal')->distinct()->pluck('portal')->toArray();
+        $logos = logo();
+        $fromDate = $request->fromdate;
+        $toDate = $request->todate;
+        $manager_id = $request->manager;
+        $jobPortals = [];
+        if (!empty($fromDate) && !empty($toDate)) {
+            $manager = User::find($request->manager);
+            $all_ids = $manager->descendantIds();
+            array_unshift($all_ids, $manager->id);
+            $jobs_ids = Position::whereIn('created_by', $all_ids)->where('is_active', 1)->pluck('id')->toArray();
+            // return $jobs_ids;
+            foreach ($job_platforms as $result) {
+                $positionCount = Portalresponse::whereIn('job_id', $jobs_ids)->where('portal', $result)->where('is_success', 1)->whereBetween('created_at', [$fromDate, $toDate])->count();
+                $candidateCount = CandidateResponse::whereIn('job_id', $jobs_ids)->where('publish_to', $result)->whereBetween('created_at', [$fromDate, $toDate])->count();
+                $portal = [
+                    'name' => $result,
+                    'logo' => $logos[$result],
+                    'position' => $positionCount,
+                    'candidate' => $candidateCount,
+                ];
+                $jobPortals[] = $portal;
+            }
+            return view('pages.position.job_posting_reports')->with(compact('users', 'jobPortals', 'fromDate', 'toDate', 'manager_id'));
+        } else {
+            $manager = User::find(Auth::user()->id);
+            $all_ids = $manager->descendantIds();
+            array_unshift($all_ids, $manager->id);
+            $jobs_ids = Position::whereIn('created_by', $all_ids)->where('is_active', 1)->pluck('id')->toArray();
+            foreach ($job_platforms as $result) {
+                $positionCount = $portalResults = Portalresponse::whereIn('job_id', $jobs_ids)->where('is_success', 1)->where('portal', $result)->count();
+                $candidateCount = CandidateResponse::whereIn('job_id', $jobs_ids)->where('publish_to', $result)->count();
+                $portal = [
+                    'name' => $result,
+                    'logo' => $logos[$result],
+                    'position' => $positionCount,
+                    'candidate' => $candidateCount,
+                ];
+                $jobPortals[] = $portal;
+            }
+        }
+        // return $jobPortals;
+        return view('pages.position.job_posting_reports')->with(compact('users', 'jobPortals', 'manager_id'));
+    }
+    public function positionList(Request $request)
+    {
+
+        $Positions = Position::where(['is_active' => '1', 'software_category' => (Auth::user()->software_category ?? 'onrole')])->orderBy('id', 'DESC');
+        // return $Positions->count();
+        if (Auth::user()->role !== "admin") {
+            $user = User::find(Auth::user()->id);
+            $ascendantIds = $user->ascendantIds();
+            $Positions = $Positions->whereIn('created_by', $ascendantIds);
+        }
+        $Positions = $Positions->paginate('25');
+        return view('pages.position.PositionList', compact('Positions'));
+    }
+    public function getState(Request $request)
+    {
+        $country = $request->country;
+        $state = State::where('country_id', $country)->get();
+        echo '<option value="">Select State</option>';
+        foreach ($state as $row) {
+
+            echo '<option value="' . $row->id . '">' . $row->name . '</option>';
+        }
+    }
+    public function getCity(Request $request)
+    {
+        //   return $request;
+        $state = $request->state;
+        //   return $state;
+        $city = Cities::where('state_id', $state)->get();
+        //   echo '<option value="">Select City</option>';
+        foreach ($city as $row) {
+            // echo '<option>' . $row->city_name . '</option>';
+            echo '<option value="' . $row->id . '">' . $row->name . '</option>';
+            // return $row->city_name;
+        }
+    }
+
+    public function getPortalForm()
+    {
+        $portal = request('portal');
+
+        switch ($portal) {
+            case "shine":
+                return view('pages.position.portal_forms.shine');
+                break;
+            case "clickIndia":
+                return view('pages.position.portal_forms.clickIndia');
+                break;
+            case "monster":
+                return view('pages.position.portal_forms.monster');
+                break;
+            case "jora":
+                return view('pages.position.portal_forms.jora');
+                break;
+            case "naukri":
+                return view('pages.position.portal_forms.naukri');
+                break;
+            case "jooble":
+                return view('pages.position.portal_forms.jooble');
+                break;
+            case "timesjob":
+                return view('pages.position.portal_forms.timesjob');
+                break;
+            case "google":
+                return view('pages.position.portal_forms.google');
+                break;
+            case "ziprecruiter_inter":
+                return view('pages.position.portal_forms.ziprecruiter');
+                break;
+            case "reed":
+                return view('newjobportal.reed_form');
+                break;
+            default:
+                echo "Your favorite color is neither red, blue, nor green!";
+        }
+    }
+
+    public function jobPostingReport(Request $request)
+    {
+
+        $portals = Portalresponse::where('job_id', $request->positionId)->get();
+        $portalsArray = Portalresponse::where('job_id', $request->positionId)->pluck('portal')->toArray();
+        $allPortalsArray = Portalresponse::select('portal')->distinct()->pluck('portal')->toArray();
+
+        $notSelectedPortals = array_diff($allPortalsArray, $portalsArray);
+        return view('pages.position.jobpostingreport', compact('portals', 'notSelectedPortals'));
+    }
+
+    public function closedPosition(Request $request)
+    {
+        $totalPortal = 45;
+        $position_name = $request->global_position_search ?? '';
+        $Positions = Position::where(['is_active' => '1', 'software_category' => (Auth::user()->software_category ?? 'onrole'), 'is_close' => 1])->orderBy('id', 'DESC');
+        if (Auth::user()->role !== "admin") {
+            $user = User::find(Auth::user()->id);
+            $ascendantIds = $user->ascendantIds();
+
+            $teamIds = [Auth::user()->id, ...$ascendantIds];
+            $Positions = $Positions->whereIn('created_by', $teamIds);
+        }
+        $Positions = $Positions->paginate('25');
+        return view('pages.position.closedpositionList', compact('Positions', 'position_name', 'totalPortal'));
+    }
+
+    public function holdPosition(Request $request)
+    {
+        $totalPortal = 45;
+        $position_name = $request->global_position_search ?? '';
+        $Positions = Position::where(['is_active' => '1', 'software_category' => Auth::user()->software_category ?? 'onrole', 'is_hold' => 1])->orderBy('id', 'DESC');
+
+        if (Auth::user()->role !== "admin") {
+            $user = User::find(Auth::user()->id);
+            $ascendantIds = $user->ascendantIds();
+
+            $teamIds = [Auth::user()->id, ...$ascendantIds];
+            $Positions = $Positions->whereIn('created_by', $teamIds);
+        }
+        $Positions = $Positions->paginate('25');
+        return view('pages.position.holdpositionList', compact('Positions', 'position_name', 'totalPortal'));
+    }
+    public function showManagerList(Request $request)
+    {
+        $positionId = $request->position;
+
+        $alreadyShared = Shareposition::where(['positionId' => $positionId, 'sharebyid' => Auth::user()->id])->pluck('sharetoId')->toArray();
+
+        $managerlist = User::where(['software_category' => (Auth::user()->software_category ?? 'onrole')])->whereIn('role', ['senior_manager', 'manager', 'assistant_manager', 'talent_acquisition'])->get();
+
+        return view('pages.position.managerslist', compact('managerlist', 'positionId', 'alreadyShared'));
+    }
+
+    public function sharedmanager(Request $request)
+    {
+        $managerIds = $request->manager ?? [];
+
+        $position = SharePosition::where(['positionId' => $request->position, 'sharebyid' => Auth::user()->id])->delete();
+        if (count($managerIds)) {
+            foreach ($managerIds as $managerId) {
+                $position = new SharePosition();
+                $position->positionId = $request->position;
+                $position->sharetoId = $managerId;
+                $position->sharebyId = Auth::user()->id;
+                $position->software_category = Auth::user()->software_category ?? 'onrole';
+                $position->save();
+            }
+        }
+
+        return redirect()->back()->with('success', 'Position has been shared to manager');
+    }
+
+    public function searchPosition(Request $request)
+    {
+        $search = $request->value;
+        $totalPortal = 45;
+
+        $Positions = Position::where(['is_active' => '1', 'software_category' => (Auth::user()->software_category ?? 'onrole')])->orderBy('id', 'DESC');
+
+        if (Auth::user()->role !== "admin") {
+            $user = User::find(Auth::user()->id);
+            if ($user->role == 'assistant_manager') {
+                //Assistant_manager
+                $manager = getParent($user->id, 1);
+                $teamIds = [$manager->parent->id, $manager->id, ...$manager->descendantIds()];
+            } else if ($user->role == 'talent_acquisition') {
+                //talent_acquisition
+                $manager = getParent($user->id, 2);
+                $teamIds = [$manager->parent->id, $manager->id, ...$manager->descendantIds()];
+            } else if ($user->role == 'manager') {
+                //Manager
+                $teamIds = [$user->parent->id, $user->id, ...$user->descendantIds()];
+            } else {
+                $descendantIds = $user->descendantIds();
+                $teamIds = [Auth::user()->id, ...$descendantIds];
+            }
+            $Positions = $Positions->whereIn('created_by', $teamIds);
+        }
+        if ($search) {
+            // $Positions = $Positions->where(function ($query) use ($search) {
+            //     $query->where('position_name', 'LIKE', '%' . $search . '%')
+            //         ->orWhere('clientname', 'LIKE', '%' . $search . '%');
+            // })->paginate(50);
+            $Positions = $Positions->where(function ($query) use ($search) {
+                $query->where('id', '=', $search) // Search by id
+                    ->orWhere('position_name', 'LIKE', '%' . $search . '%')
+                    ->orWhere('clientname', 'LIKE', '%' . $search . '%');
+            })->paginate(50);
+        } else {
+            $Positions = $Positions->paginate(50);
+        }
+
+        return view('pages.position.positionResult', compact('Positions', 'totalPortal'));
+    }
+    public function getTemplate()
+    {
+        $template = JobDescription::orderBy('id', 'DESC')->get();
+        return view('pages.job_descriptions.job_template', compact('template'));
+    }
+
+    public function refreshCache($param)
+    {
+        return $param;
+    }
+
+    public function getSpecilization(Request $request)
+    {
+
+        $specilization = NewShineEducationStream::where('degree_id', $request->shine_study_field_grouping_id)->get();
+        if (!empty($specilization)) {
+            foreach ($specilization as $value) {
+                echo "<option value='{$value->id}'>{$value->specialization}</option>";
+            }
+        } else {
+            echo "<option value='-'>All</option>";
+        }
+    }
+
+    public function getIndustry(Request $request)
+    {
+        $area = NewMonsterFieldArea::where('industry_id', $request->monster_industry_id)->get();
+        foreach ($area as $value) {
+            echo "<option value='{$value->category_function_id}'>{$value->category_function_name}</option>";
+        }
+    }
+    public function showQuestionAnswer(Request $request)
+    {
+        $position = $request->position;
+        $data = InterviewQuestions::where('position_id', $position)->first();
+        // return $data;
+        return view('pages.position.qnaList', compact('position', 'data'));
+    }
+
+    public function show_posting_status(Request $request)
+    {
+        $result = logo();
+        $postingData = PortalResponse::where('job_id', $request->position)
+            ->select('portal', 'is_success', 'response')
+            ->orderBy('is_success', 'desc')
+            ->get();
+
+        $responseData = [];
+
+        foreach ($postingData as $d) {
+            $entry = [
+                'portal' => $d->portal,
+                'is_success' => $d->is_success,
+                'response' => $d->response,
+            ];
+
+            if (isset($result[$d->portal])) {
+                $entry['url'] = $result[$d->portal];
+                unset($result[$d->portal]);
+            } else {
+                $entry['url'] = null; // Or any default value for URLs that are not found
+            }
+
+            $responseData[] = $entry;
+        }
+
+        // Appending remaining URLs from $result
+        foreach ($result as $portal => $url) {
+            $responseData[] = [
+                'portal' => $portal,
+                'url' => $url,
+                // You can set other fields here if needed
+            ];
+        }
+
+        return response()->json($responseData);
+    }
+
+    public function saveQuestionAndAnswer(Request $request)
+    {
+     
+        $qna = InterviewQuestions::firstOrNew(array('position_id' => $request->position));
+        $qna->questions = $request->questions;
+        $qna->answers = $request->answer;
+        $qna->created_by = Auth::user()->id;
+       
+        $qna->save();
+        return back()->with('success', 'Question Answer saved successfully.');
+    }
+
+    public function recreate_position(Request $request)
+    {
+        try {
+            $position = Position::find($request->positionId);
+            $newPosition = $position->replicate();
+            $newPosition->created_at = Carbon::today();
+            $newPosition->created_by = Auth::user()->id;
+            $newPosition->save();
+            return response()->json(['success' => true], 200);
+        } catch (Exception $e) {
+            return response()->json(['error' => $e->getMessage()], 500);
+        }
+    }
+
+    function positionMarkGlobal(Request $request)
+    {
+        $position = Position::find($request->position_id);
+        $position->is_position_global = 1;
+        $position->save();
+        return 1;
+    }
+
+    function globalPosition(){
+        $totalPortal = 45;
+        $position_name = $request->global_position_search ?? '';
+        $Positions = Position::where(['is_active' => '1', 'is_position_global' => 1])->orderBy('id', 'DESC');
+
+        // if (Auth::user()->role !== "admin") {
+        //     $user = User::find(Auth::user()->id);
+        //     $ascendantIds = $user->ascendantIds();
+
+        //     $teamIds = [Auth::user()->id, ...$ascendantIds];
+        //     $Positions = $Positions->whereIn('created_by', $teamIds);
+        // }
+        $Positions = $Positions->paginate('25');
+        return view('pages.position.globalpositionList', compact('Positions', 'position_name', 'totalPortal'));
+    }
+}
